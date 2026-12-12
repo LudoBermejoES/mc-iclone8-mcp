@@ -47,7 +47,29 @@ def _owner(args):
     return obj
 
 
-def _clip(args):
+def _scene_start(component, clip, index):
+    """Scene time where the clip starts. ClipTimeToSceneTime reads 0 for viseme clips placed later (live check
+    2026-12-12, clip at frame 300), so when its answer does not hit the clip, scan the timeline: clips do not
+    overlap on a track and come in time order, so the index-th run of frames covered by a clip is this clip."""
+    fps = RLPy.RGlobal.GetFps()
+    start = clip.ClipTimeToSceneTime(RLPy.RTime())
+    middle = fps.GetFrameIndex(start) + max(1, fps.GetFrameIndex(clip.GetLength()) // 2)
+    hit = component.GetClipByTime(fps.IndexedFrameTime(middle))
+    if hit is not None and hit.GetLength().ToInt() == clip.GetLength().ToInt():
+        return start, None
+    runs, previous = [], None
+    for frame in range(fps.GetFrameIndex(RLPy.RGlobal.GetEndTime()) + 1):
+        hit = component.GetClipByTime(fps.IndexedFrameTime(frame))
+        length = hit.GetLength().ToInt() if hit is not None else None
+        if hit is not None and (previous is None or length != previous):
+            runs.append(frame)
+        previous = length
+    if len(runs) != component.GetClipCount():
+        return None, "scene_start unknown: %d clip runs found on the timeline for %d clips" % (len(runs), component.GetClipCount())
+    return fps.IndexedFrameTime(runs[index]), None
+
+
+def _clip_component(args):
     obj = _owner(args)
     track = args.get("track", "skeleton")
     if track not in CLIP_TRACKS:
@@ -59,15 +81,21 @@ def _clip(args):
     index = int(args["clip_index"])
     if index < 0 or index >= component.GetClipCount():
         raise ValueError("clip_index is outside the available clips")
-    return obj, component.GetClip(index), index
+    return obj, component, component.GetClip(index), index
+
+
+def _clip(args):
+    obj, _component, clip, index = _clip_component(args)
+    return obj, clip, index
 
 
 def get_clip_details(args):
-    obj, clip, index = _clip(args)
-    return {
+    obj, component, clip, index = _clip_component(args)
+    scene_start, note = _scene_start(component, clip, index)
+    result = {
         "object": obj.GetName(), "track": args.get("track", "skeleton"), "clip_index": index,
         "type": rl_string(clip.GetType()),
-        "start": _t(clip.GetStartOffset()), "scene_start": _t(clip.ClipTimeToSceneTime(RLPy.RTime())), "length": _t(clip.GetLength()),
+        "start": _t(clip.GetStartOffset()), "scene_start": _t(scene_start) if scene_start is not None else None, "length": _t(clip.GetLength()),
         "clip_length": _t(clip.GetClipLength()), "last_key_time": _t(clip.GetLastKeyTime()),
         "speed": clip.GetSpeed(), "loop_count": clip.GetLoopCount(),
         "transition_range": _t(clip.GetTransitionRange()),
@@ -77,6 +105,9 @@ def get_clip_details(args):
         "rts_layer_control": rl_string(clip.GetRtsLayerControlName()),
         "rts_clip_control": rl_string(clip.GetRtsClipControlName()),
     }
+    if note:
+        result["note"] = note
+    return result
 
 
 def set_clip_properties(args):

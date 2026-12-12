@@ -20,6 +20,7 @@ _SAFE_BUTTONS = {"cancel", "no", "close", "abort", "ignore", "skip"}
 _CONFIRM = "ANSWER_DIALOG"
 _snapshot = {"dialogs": [], "at": 0.0}
 _requests = queue.Queue()
+_auto = []  # standing answers armed by a tool around one native call: {"text_contains", "button"}
 
 
 def _clean(text):
@@ -54,6 +55,11 @@ def _tick():
         dialogs = _open_dialogs()
         _snapshot["dialogs"] = [_describe(w) for w in dialogs]
         _snapshot["at"] = time.time()
+        for rule in list(_auto):
+            result = _press(dialogs, None, rule["text_contains"], rule["button"])
+            if result["status"] == "ok":
+                rule["pressed"] = result["pressed"]
+                _auto.remove(rule)
         while True:
             try:
                 request = _requests.get_nowait()
@@ -76,6 +82,18 @@ def _press(dialogs, dialog_id, text_contains, button):
             candidate.click()
             return {"status": "ok", "pressed": _clean(candidate.text()), "dialog": described}
     return {"status": "error", "message": "Button not found: %s" % button, "dialog": _describe(widget)}
+
+
+def auto_answer(text_contains, button):
+    """Arm the watcher to press `button` on the next dialog containing `text_contains`; disarm() after the call."""
+    rule = {"text_contains": text_contains, "button": button, "pressed": None}
+    _auto.append(rule)
+    return rule
+
+
+def disarm(rule):
+    if rule in _auto:
+        _auto.remove(rule)
 
 
 def _start_watcher():

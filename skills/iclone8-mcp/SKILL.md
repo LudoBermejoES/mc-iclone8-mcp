@@ -172,6 +172,21 @@ Round 5 (2026-12-12, live probes against iClone 8.77; these supersede the older 
 - `accessory_operation` transfer_skin_weight now reaches the cloth/accessory (from its avatar); iClone rejects
   every template name tried (Default, Pants, Skirt, Shoes, Gloves, Full Body...). `load_accessory_with_skin_weights`
   needs an .obj (template default 'Default'); a box OBJ failed: positive path unverified.
+- Faces: `change_talking_style` works with iClone's preset file names (Type_Enunciating, Type_Mumbling,
+  Speed_Fast, Global_100, AccuLip_AccuFace...; the enum lists them); "Enunciating" alone fails.
+  `save_facial_profile` writes a .ccFacialProfile through `RFileIO.SaveFile` (AvatarPresetFacialProfile):
+  SaveProfile fails for every path. `get_clip_details` reads viseme clip starts right (300, 900) by scanning
+  the track when ClipTimeToSceneTime answers 0.
+- `add_viseme_clip` smooth: works inside any voice clip (empty or with audio), one smooth clip per voice clip; a
+  second one makes iClone ask "The Smooth clips attached to the Voice clip will be removed" and fail with Yes or
+  No. The tool answers No itself (`dialogs.auto_answer`) and says so; outside a voice clip it refuses.
+- Bake precheck works with `channels` (e.g. ["Diffuse"]) and `target_material` (box -> ball: Proceed); both are
+  now required (`precheck_bake_texture`, `mesh_bake`, `bake_texture`); channel lists go in as SWIG vectors.
+- Refused with the reason found: `export_usd` export_selected (empty stage with a prop or an avatar selected),
+  `export_glb` (8.77 has no GLB exporter), `export_gozmesh` without ZBrush's GoZ bridge (C:\Users\Public\Pixologic),
+  `mesh_selection` setters (always fail, also after Convert to Edit Mode). `make_sub_prop` fails even on a
+  2-mesh prop (loading a multi-mesh OBJ asks "break up the meshes into sub-props?", which does the split).
+  `load_clothes_from_fbx` stays unverified: a cloth cannot be exported alone to make a test FBX.
 - SWIG vectors: `common.items` copies each element while the vector is alive (an index reference outliving the
   vector is the likely cause of the r4 reach-key crash).
 

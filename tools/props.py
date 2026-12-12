@@ -79,7 +79,9 @@ def make_sub_prop(args):
     """Split the selected/active meshes of a prop into a sub-prop."""
     obj = _need(find_by_name(args["name"]), "MakeSubProp", "a prop")
     before = {p.GetID() for p in RLPy.RScene.FindObjects(RLPy.EObjectType_Prop)}
-    require_success(obj.MakeSubProp(bool(args.get("show_progress", False))), "iClone could not make a sub-prop")  # returns only an RStatus
+    require_success(obj.MakeSubProp(bool(args.get("show_progress", False))),
+                    "iClone could not make a sub-prop. Live check 2026-12-12: MakeSubProp fails even on a selected 2-mesh prop; "
+                    "to split a multi-mesh OBJ/FBX into sub-props, answer Yes to 'break up the meshes into sub-props?' when loading it")
     created = [p.GetName() for p in RLPy.RScene.FindObjects(RLPy.EObjectType_Prop) if p.GetID() not in before]
     return {"status": "ok", "name": obj.GetName(), "new_props": created}
 
@@ -168,7 +170,7 @@ def register(registry):
         {"name": name, "frame": {"type": "integer", "minimum": 0}}, ["name"])
     add("set_prop", set_prop, "Set the dummy flag and/or the pivot (position, rotation_degrees) of a prop or accessory.",
         {"name": name, "dummy": {"type": "boolean"}, "pivot_position": {"type": "object"}, "pivot_rotation_degrees": {"type": "object"}}, ["name"])
-    add("make_sub_prop", make_sub_prop, "Make a sub-prop from a prop.", {"name": name, "show_progress": {"type": "boolean"}}, ["name"])
+    add("make_sub_prop", make_sub_prop, "Make a sub-prop from a prop. iClone 8.77 refused it on every prop tried (2-mesh prop included); a multi-mesh OBJ/FBX can be split when loaded instead.", {"name": name, "show_progress": {"type": "boolean"}}, ["name"])
     add("replace_prop_mesh", replace_prop_mesh, "Replace one mesh of a prop with an OBJ file. Destructive.",
         {"name": name, "mesh_name": {"type": "string"}, "obj_path": {"type": "string"}, "confirm": {"type": "string", "enum": ["REPLACE_MESH"]}},
         ["name", "mesh_name", "obj_path", "confirm"])

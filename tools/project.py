@@ -189,22 +189,10 @@ def export_fbx(args):
     return _export_with_setting(args, RLPy.RExportFbxSetting(), "export FBX")
 
 
-def export_glb(args):
-    # GLB uses the same ExportFbxFile entry point with an RExportGlbSetting (a subclass of RExportFbxSetting).
-    setting = RLPy.RExportGlbSetting()
-    if "mesh_motion_mode" in args:
-        setting.SetMeshMotionMode(enum_value("EExportMeshMotionMode", args["mesh_motion_mode"]))
-    result = _export_with_setting(args, setting, "export GLB")
-    # the 2026-12-12 smoke run found ExportFbxFile writing "<path>.fbx" (a binary FBX) and ignoring the GLB setting
-    for written in (result["path"], result["path"] + ".fbx"):
-        if os.path.isfile(written):
-            with open(written, "rb") as stream:
-                magic = stream.read(4)
-            if magic != b"glTF":
-                raise RuntimeError("iClone wrote %s, which is not a GLB (it is %s): this build ignores the GLB setting. Use export_fbx instead" % (written, "an FBX" if b"Kayd" in magic else "another format"))
-            result["path"] = written
-            return result
-    raise RuntimeError("iClone reported success but no file was found at %s" % result["path"])
+def export_glb(_args):
+    # iClone 8.77 has no RFileIO GLB exporter (newer builds document one); ExportFbxFile with an RExportGlbSetting
+    # wrote "<path>.fbx", a binary FBX (smoke r4), so refuse before writing anything.
+    raise RuntimeError("GLB export is not available in iClone 8.77's Python API (RFileIO has no GLB exporter; the GLB setting is ignored and an FBX is written). Use export_fbx")
 
 
 def check_export_license(args):
@@ -317,7 +305,7 @@ def register(registry):
     add("export_fbx", export_fbx, "Export one object to FBX with the full RExportFbxSetting options (flags, textures, motion, bake, Unreal bone structure).", _obj_schema(_FBX_PROPS(), ["path"]))
     glb = _FBX_PROPS()
     glb["mesh_motion_mode"] = {"type": "string", "enum": enum_names("EExportMeshMotionMode")}
-    add("export_glb", export_glb, "Export one object to GLB (RExportGlbSetting through RFileIO.ExportFbxFile); takes the FBX options plus mesh_motion_mode. Experimental: the 2026-12-12 smoke run got an FBX named .glb.fbx, so the tool fails when the file is not a real GLB (use export_fbx then).", _obj_schema(glb, ["path"]))
+    add("export_glb", export_glb, "Export one object to GLB. Refused in iClone 8.77, which has no GLB exporter in Python (the GLB setting is ignored and an FBX is written): use export_fbx", _obj_schema(glb, ["path"]))
     add("check_export_license", check_export_license, "Tell whether FBX/GLB export is licensed for an object.", _obj_schema({"name": {"type": "string"}}, ["name"]))
     add("export_obj", export_obj, "Export an object to OBJ with EExport3DFileOption flags (documented mainly for Character Creator).", _obj_schema({"name": _NAME, "path": {"type": "string"}, "confirm": CONFIRM_PROP, "options": _STR_LIST("EExport3DFileOption", "EExport3DFileOption flags."), "pose_path": {"type": "string"}}, ["path"]))
     add("load_object", load_object, "Load an iClone object file (.iProp, .ccAvatar...) and return the created object (experimental). An .iLight file replaces every scene light and needs confirm REPLACE_ALL_LIGHTS.", _obj_schema({"path": {"type": "string"}, "record_step": {"type": "boolean"}, "confirm": {"type": "string", "description": "REPLACE_ALL_LIGHTS, only for .iLight files."}}, ["path"]))

@@ -8,6 +8,7 @@ import math
 from tools.common import frame_time, items, ms_time, require_success, rl_string, time_ms
 
 
+
 def _face(args):
     avatar = _avatar(args.get("avatar_name"))
     component = avatar.GetFaceComponent()
@@ -279,10 +280,18 @@ def text_to_viseme_data(args):
     return {"avatar": avatar.GetName(), "keys": [{"time": _t(time), "viseme_id": value} for time, value in data.items()]}
 
 
+# The preset names are the .ini files of iClone's Program/Default/VisemeClipStrength (8.77); other names fail.
+TALKING_STYLES = ("AccuLip_AccuFace", "AccuLip_LiveFace", "Global_000", "Global_050", "Global_100", "Global_150", "Global_200",
+                  "Speed_Fast", "Speed_Normal", "Speed_Slow", "Type_Bellowing", "Type_Enunciating", "Type_Impatient", "Type_Mumbling",
+                  "Type_Singing", "Type_Smooth", "Type_Whispering", "Type_Yelling")
+
+
 def change_talking_style(args):
     avatar, viseme = _viseme(args)
+    if args["preset"] not in TALKING_STYLES:
+        raise ValueError("Unknown talking style %r; presets: %s" % (args["preset"], ", ".join(TALKING_STYLES)))
     require_success(viseme.ChangeTalkingStyle(_clip_at(viseme, int(args["clip_index"])), args["preset"]),
-                    "iClone could not change the talking style (RLPy exposes no list of preset names; use the exact name of a talking-style preset from iClone's Talking Style panel, on a viseme clip made from audio)")
+                    "iClone could not change the talking style of that clip")
     return {"status": "ok", "avatar": avatar.GetName(), "clip_index": int(args["clip_index"]), "preset": args["preset"]}
 
 
@@ -300,9 +309,21 @@ def add_viseme_clip(args):
         option.SetStrengthValue(*[float(strength.get(part, 100)) for part in parts])
         option.SetSmoothEnable(*[part in smoothing for part in parts])
         option.SetSmoothValue(*[float(smoothing.get(part, 100)) for part in parts])
-        result = viseme.AddVisemeOptionClip(option, start, name)
+        if viseme.GetClipByTime(start) is None:
+            raise ValueError("A smooth clip goes on a voice clip: no viseme clip is at frame %s (add_viseme_clip with length_ms, or add_viseme_clip_with_data)" % args.get("frame"))
+        # Live check 2026-12-12: the first smooth clip on a voice clip is added; a second one makes iClone ask "The Smooth
+        # clips attached to the Voice clip will be removed" (Yes/No) and fail with either answer. The watcher answers No
+        # so the call cannot hang.
+        from tools import dialogs
+        rule = dialogs.auto_answer("Smooth clips", "No")
+        try:
+            result = viseme.AddVisemeOptionClip(option, start, name)
+        finally:
+            dialogs.disarm(rule)
         if result != RLPy.RStatus.Success:
-            raise RuntimeError("iClone could not add the viseme clip with smooth options (cause unknown: AddVisemeOptionClip refused; it may need an existing viseme clip at that frame)")
+            if rule["pressed"]:
+                raise RuntimeError("This voice clip already has a smooth clip: iClone 8.77 allows one per voice clip from Python (replacing it fails even when its dialog is answered Yes)")
+            raise RuntimeError("iClone could not add the smooth clip")
     elif "length_ms" in args:
         result = viseme.AddVisemesClip(start, name, ms_time(args["length_ms"]))
     else:
@@ -379,7 +400,15 @@ def save_facial_profile(args):
         raise FileNotFoundError("Output folder not found: %s" % os.path.dirname(path))
     if profile.GetProfileType() == RLPy.EFacialProfile__None:
         raise RuntimeError("The avatar has no facial profile to save (profile type None)")
-    require_success(profile.SaveProfile(path), "iClone could not save the facial profile (cause unknown; smoke r3 failed on a CC5 MetaHuman profile with an existing folder)")
+    if not path.lower().endswith(".ccfacialprofile"):
+        raise ValueError("path must end in .ccFacialProfile")
+    # RIFacialProfileComponent.SaveProfile fails for every path in iClone 8.77 (live check 2026-12-12); saving the
+    # avatar as a facial-profile preset writes the same kind of file (_RLZeus header, like Reallusion's own profiles).
+    setting = RLPy.RSaveFileSetting()
+    setting.SetSaveType(RLPy.ESaveFileType_AvatarPresetFacialProfile)
+    require_success(RLPy.RFileIO.SaveFile(avatar, setting, path), "iClone could not save the facial profile")
+    if not os.path.isfile(path):
+        raise RuntimeError("iClone reported success but wrote no file at %s" % path)
     return {"status": "ok", "avatar": avatar.GetName(), "path": path}
 
 
@@ -423,8 +452,8 @@ def register(registry):
     add("set_viseme_options", set_viseme_options, "Set the viseme strength (0-100) and/or mute the audio of viseme clips.", {"strength": strength, "sound_mute": {"type": "boolean"}})
     add("text_to_speech", text_to_speech, "Create speech and visemes from text with iClone's text-to-speech (language us or tw).", {"text": {"type": "string"}, "language": {"type": "string", "enum": ["us", "tw"]}, "volume": strength, "pitch": strength, "speed": strength}, ["text"])
     add("text_to_viseme_data", text_to_viseme_data, "Return the viseme ids and times that a text would produce, without adding a clip.", {"text": {"type": "string"}, "volume": strength, "pitch": strength, "speed": strength}, ["text"])
-    add("change_talking_style", change_talking_style, "Apply a talking style preset to a viseme clip.", {"clip_index": {"type": "integer", "minimum": 0}, "preset": {"type": "string"}}, ["clip_index", "preset"])
-    add("add_viseme_clip", add_viseme_clip, "Add a viseme clip at a frame: empty with length_ms, or an option clip with smooth = {strength: {jaw, lips, tongue}, smooth: {jaw, lips, tongue}} (only the parts listed are enabled).", {"clip_name": {"type": "string"}, "frame": frame, "length_ms": {"type": "integer", "minimum": 1}, "smooth": {"type": "object"}}, ["clip_name"])
+    add("change_talking_style", change_talking_style, "Apply a talking style preset to a viseme clip. Presets are the names of iClone's VisemeClipStrength files: Type_Bellowing/Enunciating/Impatient/Mumbling/Singing/Smooth/Whispering/Yelling, Speed_Fast/Normal/Slow, Global_000..200, AccuLip_AccuFace, AccuLip_LiveFace.", {"clip_index": {"type": "integer", "minimum": 0}, "preset": {"type": "string", "enum": list(TALKING_STYLES)}}, ["clip_index", "preset"])
+    add("add_viseme_clip", add_viseme_clip, "Add a viseme clip at a frame: empty with length_ms, or a smooth clip with smooth = {strength: {jaw, lips, tongue}, smooth: {jaw, lips, tongue}} (only the parts listed are enabled) inside a voice clip at that frame; one smooth clip per voice clip.", {"clip_name": {"type": "string"}, "frame": frame, "length_ms": {"type": "integer", "minimum": 1}, "smooth": {"type": "object"}}, ["clip_name"])
     add("add_viseme_clip_with_data", add_viseme_clip_with_data, "Add a viseme clip from an audio file with explicit viseme keys (time_ms, viseme_id, weight) and optional words (text, start_ms, end_ms).", {"clip_name": {"type": "string"}, "audio_path": {"type": "string"}, "frame": frame, "text": {"type": "string"}, "keys": {"type": "array", "items": {"type": "object", "properties": {"time_ms": {"type": "integer"}, "viseme_id": {"type": "integer"}, "weight": strength}, "required": ["time_ms", "viseme_id"]}}, "words": {"type": "array", "items": {"type": "object", "properties": {"text": {"type": "string"}, "start_ms": {"type": "integer"}, "end_ms": {"type": "integer"}}, "required": ["text", "start_ms", "end_ms"]}}}, ["clip_name", "audio_path", "keys"])
     add("remove_viseme_clip", remove_viseme_clip, "Remove a viseme clip by name or by a frame inside it. Destructive.", {"clip_name": {"type": "string"}, "frame": frame, "confirm": {"type": "string", "enum": ["DELETE_CLIP"]}}, ["confirm"])
     add("get_facial_profile_info", get_facial_profile_info, "Read the facial profile type, expression categories and their sliders.")

@@ -19,7 +19,8 @@ def _manager():
 
 
 def _device(device_id):
-    device = _manager().GetDevice(device_id) or _DEVICES.get(device_id)
+    # The held reference first: GetDevice returns a non-None proxy even for an id the manager does not list.
+    device = _DEVICES.get(device_id) or _manager().GetDevice(device_id)
     if device is None:
         raise ValueError("Mocap device not found: %s" % device_id)
     return device

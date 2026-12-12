@@ -82,12 +82,10 @@ def set_mesh_vertices(args):
 def mesh_selection(args):
     """Read or replace the selected face and/or vertex indices of a mesh."""
     obj, mesh = _mesh(args)
-    for key, setter in (("faces", mesh.SetSelectedFaceIndices), ("vertices", mesh.SetSelectedVertexIndices)):
-        if key in args:
-            vector = RLPy.IntVector()
-            for i in args[key]:
-                vector.push_back(int(i))
-            require_success(setter(vector), "iClone could not set the selected %s" % key)
+    if "faces" in args or "vertices" in args:
+        # Live check 2026-12-12: SetSelectedFaceIndices/SetSelectedVertexIndices fail on a selected ball, also after
+        # Modify > Convert to Edit Mode; selection works only inside iClone's interactive mesh editing.
+        raise ValueError("Setting the face or vertex selection is not supported by iClone 8.77's Python API (it always fails); this tool only reads it")
     return {"mesh": mesh.GetName(), "faces": list(mesh.GetSelectedFaceIndices()), "vertices": list(mesh.GetSelectedVertexIndices())}
 
 
@@ -227,6 +225,8 @@ def mesh_bake(args):
                                                       float(args.get("bias_distance", 0.001)), option.kExtendChannels)
         require_success(status, "iClone could not bake from the folder")
         return {"status": "ok", "operation": op}
+    from tools.bake import require_bake_target
+    require_bake_target(args)
     source, destination = find_by_name(args["source"]), find_by_name(args["destination"])
     option = _bake_option(args)
     if op == "precheck":
@@ -303,7 +303,7 @@ def register(registry):
     add("set_mesh_vertices", set_mesh_vertices, "Overwrite all world-space vertex positions of a mesh. Destructive.",
         {"name": name, "mesh_name": mesh, "vertices": {"type": "array", "items": {"type": "object"}},
          "confirm": {"type": "string", "enum": ["SET_VERTICES"]}}, ["name", "vertices", "confirm"])
-    add("mesh_selection", mesh_selection, "Read the selected face/vertex indices of a mesh, and replace them when faces or vertices are given.",
+    add("mesh_selection", mesh_selection, "Read the selected face/vertex indices of a mesh. Setting them is refused: iClone 8.77's Python setters always fail.",
         {"name": name, "mesh_name": mesh, "faces": {"type": "array", "items": {"type": "integer"}},
          "vertices": {"type": "array", "items": {"type": "integer"}}}, ["name"])
     add("mesh_operation", mesh_operation,

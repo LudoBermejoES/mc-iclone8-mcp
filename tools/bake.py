@@ -15,12 +15,14 @@ def _option(args):
         option.uOutputSize = int(args["output_size"])
     if "bias_distance" in args:
         option.fBiasDist = float(args["bias_distance"])
-    if "channels" in args:
-        option.kChannels = [str(c) for c in args["channels"]]
-    if "extend_channels" in args:
-        option.kExtendChannels = [str(c) for c in args["extend_channels"]]
-    if "default_color" in args:
-        option.kDefaultColor = [float(c) for c in args["default_color"]]
+    # SWIG wants its vector types here: a Python list raised TypeError (live check 2026-12-12).
+    for key, attr, kind, cast in (("channels", "kChannels", RLPy.WStringVector, str), ("extend_channels", "kExtendChannels", RLPy.WStringVector, str),
+                                  ("default_color", "kDefaultColor", RLPy.FloatVector, float)):
+        if key in args:
+            vector = kind()
+            for item in args[key]:
+                vector.append(cast(item))
+            setattr(option, attr, vector)
     for key, table, attr in (("normal_space", _SPACES, "eNormalSpace"), ("normal_mode", _MODES, "eNormalMode")):
         if key in args:
             enum_name = table.get(str(args[key]).lower())
@@ -38,12 +40,20 @@ def _option(args):
     return option
 
 
+def require_bake_target(args):
+    # Live check 2026-12-12 (box -> ball): without channels and target_material the precheck fails (Reject);
+    # with channels ["Diffuse"] and the destination's material it returns Proceed.
+    if not args.get("channels") or not args.get("target_material"):
+        raise ValueError("A bake needs channels (e.g. [\"Diffuse\"]) and target_material (the destination's material, see get_materials): iClone rejects it otherwise")
+
+
 def _objects(args):
     return find_by_name(args["source_name"]), find_by_name(args["destination_name"])
 
 
 def precheck_bake_texture(args):
     """Check whether a bake can proceed; reports the decision, whether the source has normal/bump maps and warnings."""
+    require_bake_target(args)
     source, destination = _objects(args)
     status, result = RLPy.RMeshTool.PrecheckBakeTexture(source, destination, _option(args))
     require_success(status, "iClone could not run the bake precheck")
@@ -56,6 +66,7 @@ def bake_texture(args):
     """Bake texture channels of the source object onto the destination object's material."""
     if args.get("confirm") is not True:
         raise ValueError("Baking changes the destination's textures; run precheck_bake_texture first and pass confirm=true")
+    require_bake_target(args)
     source, destination = _objects(args)
     option = _option(args)
     method = RLPy.RMeshTool.BakeTexturePerChannel if args.get("per_channel") else RLPy.RMeshTool.BakeTexture
@@ -81,5 +92,5 @@ _PROPS = {
 
 
 def register(registry):
-    registry["precheck_bake_texture"] = {"handler": precheck_bake_texture, "main_thread": True, "description": "Check whether a texture bake between two objects can proceed (decision Proceed, Confirm or Reject, source normal/bump presence, warnings). Changes nothing.", "inputSchema": {"type": "object", "properties": dict(_PROPS), "required": ["source_name", "destination_name"]}}
+    registry["precheck_bake_texture"] = {"handler": precheck_bake_texture, "main_thread": True, "description": "Check whether a texture bake between two objects can proceed (decision Proceed, Confirm or Reject, source normal/bump presence, warnings). Needs channels (e.g. [\"Diffuse\"]) and target_material. Changes nothing.", "inputSchema": {"type": "object", "properties": dict(_PROPS), "required": ["source_name", "destination_name", "channels", "target_material"]}}
     registry["bake_texture"] = {"handler": bake_texture, "main_thread": True, "description": "Bake texture channels from a source object onto a destination object. Modifies the destination; needs confirm=true.", "inputSchema": {"type": "object", "properties": dict(_PROPS, per_channel={"type": "boolean", "description": "Bake channel by channel, reusing one object export"}, confirm={"type": "boolean"}), "required": ["source_name", "destination_name", "confirm"]}}
