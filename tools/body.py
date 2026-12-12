@@ -126,6 +126,7 @@ def get_hik_state(args):
             t = enum_value("EHikEffectorType", kind)
             entry[kind.lower()] = {"active": hik.GetActive(eff, t), "locked": hik.GetLock(eff, t)}
         if args.get("reach_keys"):
+            raise RuntimeError("Reading reach keys crashed iClone 8.77 (access violation, smoke run r4): not supported")
             entry["reach_keys"] = [{
                 "time_ms": time_ms(k.GetTime()), "key_type": rl_string(k.GetKeyType()), "force_reach": k.GetForceReach(),
                 "rotation_active": k.GetRotationActive(), "transition_ms": time_ms(k.GetTransitionRange()),
@@ -185,6 +186,7 @@ def remove_reach_key(args):
     if hik is None:
         raise RuntimeError("Avatar has no HIK effector component")
     eff = _eff(args["effector"])
+    raise RuntimeError("Removing a reach key needs reading the keys, which %s" % "crashed iClone 8.77 (smoke run r4): not supported")
     for key in items(hik.GetReachKeys(eff)):
         if time_ms(key.GetTime()) == int(args["time_ms"]):
             require_success(hik.RemoveReachKey(eff, key), "iClone could not remove the reach key")

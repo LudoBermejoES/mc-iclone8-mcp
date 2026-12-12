@@ -102,6 +102,8 @@ def mocap_remove_device(args):
 
 def set_mocap_device_avatars(args):
     """Add or remove avatars on a mocap device, or enable/disable an avatar on it. action: add, remove, enable, disable."""
+    if not _manager().IsDeviceExist(args["device_id"]):
+        raise RuntimeError("Device %s is not registered in iClone's mocap manager (devices made by mocap_add_device are not); AddAvatar on it crashed iClone (smoke r4)" % args["device_id"])
     device = _device(args["device_id"])
     action = args["action"]
     avatar = _avatar(args["avatar"])
@@ -145,6 +147,8 @@ def mocap_stop(_args):
 
 def set_facial_look_at(args):
     """On a facial mocap device, enable or disable look-at for an avatar, or aim it at a target object with head_weight 0-1."""
+    if not _manager().IsDeviceExist(args["device_id"]):
+        raise RuntimeError("Device %s is not registered in iClone's mocap manager; refusing (see set_mocap_device_avatars)" % args["device_id"])
     device = _device(args["device_id"])
     if not hasattr(device, "EnableFacialLookAt"):
         raise ValueError("Device is not a facial device: %s" % args["device_id"])

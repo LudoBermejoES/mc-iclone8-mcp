@@ -90,6 +90,11 @@ Dangerous, keep behind the user's yes:
 - `generate_building` crashed iClone (access violation) when called without a style. It
   now refuses unless `confirm="EXPERIMENTAL_MAY_CRASH_ICLONE"` and a complete style
   (name, unit sizes, wall files that exist). Save the project first; it is still unverified.
+- Smoke round 4 crashes, now refused: `get_hik_state` with `reach_keys` and `remove_reach_key`
+  (reading reach keys by index), `set_mocap_device_avatars` / `set_facial_look_at` on a device
+  that is not in iClone's mocap manager, `create_head_from_photo` / `import_head_from_obj`
+  (need `confirm="MAY_CRASH_ICLONE"` after saving). `get_viseme_keys` returns only the count
+  unless `unsafe_read_keys=true`.
 - `optimize_float_keys` crashed iClone (round 2) on a control with no keys; it now refuses
   under 2 keys. Native key operations on empty or missing data can crash iClone instead of
   raising: read the control's keys (`get_control_keys`) before editing them.
