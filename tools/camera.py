@@ -234,6 +234,22 @@ def set_camera_look_at(args):
     return {"status": "ok", "camera": camera.GetName(), "target": target.GetName()}
 
 
+def create_camera(args):
+    """RLPy has no camera constructor: the only way to add a scene camera is to load a camera content file (.iCam)."""
+    import os
+    path = os.path.abspath(args["path"])
+    if not os.path.isfile(path) or not path.lower().endswith(".icam"):
+        raise ValueError("path must be an existing .iCam file (iClone camera content, Template or Custom > Camera)")
+    before = {c.GetID() for c in RLPy.RScene.GetCameras()}
+    require_success(RLPy.RFileIO.LoadFile(path), "iClone could not load the camera file")
+    new = [c for c in RLPy.RScene.GetCameras() if c.GetID() not in before]
+    if not new:
+        raise RuntimeError("The camera file loaded but no new camera appeared in the scene")
+    if args.get("new_name"):
+        new[0].SetName(args["new_name"])
+    return {"status": "ok", "cameras": [c.GetName() for c in new]}
+
+
 def register(registry):
     name = {"type": "string", "description": "Camera name (default: current camera)"}
     frame = {"type": "integer", "description": "Frame index (default: current time)"}
@@ -252,3 +268,4 @@ def register(registry):
     registry["set_camera_look_at"] = {"handler": set_camera_look_at, "main_thread": True, "description": "Aim a camera at an object at the current frame by creating rotation keys.", "inputSchema": {"type": "object", "properties": {"name": name, "target_name": {"type": "string"}}, "required": ["target_name"]}}
     registry["set_camera_location"] = {"handler": set_camera_location, "main_thread": True, "description": "Move a camera to a preset view: front, right, top, left, bottom, back, face, all, focus or home.", "inputSchema": {"type": "object", "properties": {"name": name, "location": {"type": "string", "enum": [l.lower() for l in _LOCATIONS]}}, "required": ["location"]}}
     registry["set_camera_world_view"] = {"handler": set_camera_world_view, "main_thread": True, "description": "Place a camera at a world position with a view direction and up vector.", "inputSchema": {"type": "object", "properties": {"name": name, "position": xyz, "view": xyz, "up": xyz}, "required": ["position", "view"]}}
+    registry["create_camera"] = {"handler": create_camera, "main_thread": True, "description": "Add a scene camera by loading an .iCam content file (RLPy has no camera constructor, so a camera that can be animated needs such a file; the Preview Camera cannot be cloned). Untested.", "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "Path of an .iCam file."}, "new_name": {"type": "string"}}, "required": ["path"]}}

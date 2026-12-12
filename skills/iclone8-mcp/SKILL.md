@@ -67,10 +67,9 @@ action in this request; never to get past an error.
 
 ## Untested operations
 
-Status after the first live smoke run (2026-12-12, 268 tools, iClone 8.77): 153 tools
-answered correctly, 57 failed, 58 were not run (iClone crashed in `generate_building`, or
-the call was unsafe or had no target). The fixes for the failures were written offline
-against `RLPy.py` and are **not yet re-run**: read the state back after each call.
+Status after live smoke rounds 1-3 (2026-12-12, iClone 8.77): see the round 3 lists below.
+Fixes are written offline against `RLPy.py` and are **not yet re-run**: read the state back
+after each call.
 
 Dangerous, keep behind the user's yes:
 
@@ -109,18 +108,44 @@ values (0 to 100, iClone's own scale), `set_material_options` sRGB vectors, `lis
 every setting before applying any), `mesh_preview` update, `mocap_add_device` (the device
 reference is kept alive), `edit_body_clips` add (AddClip returns a clip, not a status).
 
-Still unfixed or unverified, cause unknown:
+Round 3 (2026-12-12, e179454; 94 tools in scope, stopped at a modal dialog). Verified ok:
+`set_control_value`, `set_control_key_value_at`, `optimize_float_keys` (no crash; removed no
+keys at error 0.01 on a 0-1 control), `edit_body_clips` (break/mirror/merge/add/delete),
+`add_look_at_key`, `remove_look_at_key`, `set_clip_loop_count` (length doubles), `add_face_clip`,
+`add_viseme_clip_with_data`, `set_material_value` (reads lag until the timeline moves),
+`set_timeline`, `get_mocap_device`.
 
-- `evaluate_path` returned (0,0,0) at every position; it now raises when the sample is all zero.
-  `edit_path_points` insert_at 0.5, `release_path` (now checks the object follows a path),
-  `set_physics` activate=false, `copy_material` between objects, `set_std_material_srgb`
-  (maybe refused after the diffuse texture was removed), `mesh_selection` setting faces,
-  `save_facial_profile`, `export_gozmesh`, `change_talking_style` (preset name),
-  `save_light_file` (IES on a light without one), `set_floor_contact` (experimental API:
-  applied but read back unchanged), `clone_object` on the Preview Camera,
-  `control_motion_director` start (needs a ready Motion Director scene), `set_texture_weight`
-  (scale 0-1 or 0-100 not checked), `get_material_image_color` (read back zeros).
-- Camera and particle write tools had no target in the smoke scene.
+Fixed offline after round 3 (not re-run, round 4 must check each):
+
+- Euler rotations (`set_transform`, `set_path_offset`, `set_camera_transform`,
+  `edit_path_points`): the matrix is built from nine floats and the layout is chosen by a
+  `ToEulerAngle` round trip (it raises near gimbal lock, pitch of 90 degrees).
+- Reach keys and viseme keys: vectors are read by index (`items()`), not iterated
+  (`remove_reach_key`, `get_hik_state` reach_keys, `get_viseme_keys`).
+- `edit_path_points` insert_at judged by the point count; bare `{x,y,z}` points accepted,
+  other point dicts refused. `evaluate_path` always raises (RIPath.Evaluate returns no point).
+- `load_facial_profile` refuses when the avatar has face or viseme clips (modal bake dialog);
+  `confirm=ACCEPT_BAKE_DIALOG` overrides.
+- No-op reporting: `set_floor_contact` and `set_material_options` two_sided read back and add
+  `warnings`; `set_timeline` reports clamping; `set_clip_loop_count` returns the value set.
+- `copy_material` refuses other-object targets; `mocap_remove_device` by id drops the
+  plugin-held device; `mocap_add_device` rejects duplicate ids; `add_face_clip` needs
+  `interval_ms` > 0; `save_light_file` says which light lacks IES or a texture; `set_physics`
+  errors explain the soft-cloth requirement; `add_viseme_clip` warns when no clip is at the
+  requested frame; `create_camera` (new, loads an `.iCam`, untested).
+
+Still broken or unknown (round 3 evidence):
+
+- `set_floor_contact` and `set_material_options` two_sided: iClone accepts the call and changes
+  nothing; the tools now only warn.
+- `set_mocap_device_avatars` add and `set_facial_look_at`: devices made by `mocap_add_device`
+  are not in iClone's mocap manager (`IsDeviceExist` False), so they cannot take avatars.
+- `add_viseme_clip` smooth options, `change_talking_style` (no preset list in RLPy),
+  `save_facial_profile`, `set_physics` on a non-soft material, `clone_object` of the Preview
+  Camera, `export_gozmesh`, `control_motion_director` start, `set_texture_weight` scale,
+  `get_material_image_color` (zeros), `set_std_material_srgb`, `mesh_selection` faces.
+- Camera and particle write tools still had no target (no camera to write to; `Fog.iParticle`
+  is not a PopcornFX object).
 
 After a call, read the state back; if a tool raises, report the exact error and stop the
 dependent steps.

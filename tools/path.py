@@ -3,7 +3,7 @@ import RLPy
 
 from tools.objects import find_by_name
 from tools.common import current_frame, frame_time, require_success, require_unit_interval, rl_string
-from tools.scene_util import euler_to_quat, ok, out_values, quat_to_euler, require_confirm, time_arg, to_vec3, transform_dict, vec
+from tools.scene_util import euler_to_quat, out_values, quat_to_euler, time_arg, to_vec3, vec
 
 
 def _path_control(obj, key):
@@ -166,6 +166,15 @@ def _make_point(spec, base=None):
     return point
 
 
+def _spec(item):
+    """A control-point dict: a bare {x,y,z} is the position; anything else without position/tangent fields is refused."""
+    if "position" in item or any(k in item for k in ("rotation_degrees", "in_tangent", "out_tangent", "tangent_mode")):
+        return item
+    if any(k in item for k in "xyz"):
+        return {"position": item}
+    raise ValueError("A point needs position {x,y,z} (or bare x, y, z)")
+
+
 def create_path(args):
     """Create a path from control points (each {x,y,z}, or a dict with position/tangents)."""
     points = args["points"]
@@ -173,7 +182,7 @@ def create_path(args):
         raise ValueError("A path needs at least 2 points")
     vector = RLPy.RPathControlPointVector()
     for item in points:
-        vector.push_back(_make_point(item if "position" in item else {"position": item}))
+        vector.push_back(_make_point(_spec(item)))
     path = RLPy.RScene.CreatePath(vector, bool(args.get("closed", False)))
     if path is None:
         raise RuntimeError("iClone could not create the path")
@@ -229,7 +238,11 @@ def edit_path_points(args):
     path = _get_path(args["name"])
     action = args["action"]
     if action == "insert_at":
-        require_success(path.InsertControlPointAt(float(args["position"])), "iClone could not insert a point at that position")
+        before = path.GetControlPointCount()
+        path.InsertControlPointAt(require_unit_interval(args["position"], "position"))
+        # the call does not return RStatus.Success even when it inserts (smoke r3): judge by the point count
+        if path.GetControlPointCount() != before + 1:
+            raise RuntimeError("iClone could not insert a point at that position")
     else:
         index = int(args["index"])
         count = path.GetControlPointCount()
@@ -238,10 +251,10 @@ def edit_path_points(args):
                 raise ValueError("A path needs at least 2 points")
             require_success(path.RemoveControlPoint(index), "iClone could not remove the control point")
         elif action == "insert":
-            require_success(path.InsertControlPoint(index, _make_point(args["point"])), "iClone could not insert the control point")
+            require_success(path.InsertControlPoint(index, _make_point(_spec(args["point"]))), "iClone could not insert the control point")
         elif action == "set":
             current = out_values(path.GetControlPoint(index), "iClone could not read control point %d" % index)[0]
-            require_success(path.SetControlPoint(index, _make_point(args["point"], current)), "iClone could not set the control point")
+            require_success(path.SetControlPoint(index, _make_point(_spec(args["point"]), current)), "iClone could not set the control point")
         else:
             raise ValueError("Unsupported action: %s" % action)
     return {"status": "ok", "name": path.GetName(), "action": action, "control_point_count": path.GetControlPointCount()}
@@ -258,21 +271,8 @@ def merge_paths(args):
 
 
 def evaluate_path(args):
-    """Sample a path at a normalized position (0-1) at a frame."""
-    path = _get_path(args["name"])
-    position = require_unit_interval(args["position"], "position")
-    values = out_values(path.Evaluate(position, time_arg(args)), "iClone could not evaluate the path")
-    result = {"name": path.GetName(), "position": position}
-    for value in values:
-        if hasattr(value, "T") and hasattr(value, "R"):
-            result.update(transform_dict(value))
-        elif hasattr(value, "x"):
-            result["point"] = vec(value)
-    sample = result.get("position") or result.get("point")
-    if position > 0 and path.GetLength() > 0 and sample is not None and not any(sample.values()):
-        # the 2026-12-12 smoke run got an all-zero sample at 0, 0.5 and 1 on a 3-point path
-        raise RuntimeError("RIPath.Evaluate returned an unfilled (0,0,0) sample; this build does not return the value to Python. Use get_path_points")
-    return result
+    """Refused: RIPath.Evaluate(position, time) returns only an RStatus in RLPy and no point (smoke r3)."""
+    raise RuntimeError("evaluate_path is not supported: RIPath.Evaluate returns no point in this iClone build. Read the control points with get_path_points, or follow the path with an object (set_path_position) and read its transform with get_transform")
 
 
 def get_path_follow_state(args):
@@ -322,6 +322,6 @@ def register(registry):
     add("set_path", set_path, "Change a path: closed, color {r,g,b}, projected_to_terrain, convert_to_bezier, reverse_direction.", {"name": name, "closed": {"type": "boolean"}, "color": {"type": "object"}, "projected_to_terrain": {"type": "boolean"}, "convert_to_bezier": {"type": "boolean"}, "reverse_direction": {"type": "boolean"}}, ["name"])
     add("edit_path_points", edit_path_points, "Edit path control points: insert, set or remove by index, or insert_at a normalized position.", {"name": name, "action": {"type": "string", "enum": ["insert", "set", "remove", "insert_at"]}, "index": {"type": "integer", "minimum": 0}, "point": point, "position": {"type": "number", "minimum": 0, "maximum": 1}}, ["name", "action"])
     add("merge_paths", merge_paths, "Merge a second path into a path; returns the merged path.", {"name": name, "other_name": {"type": "string"}}, ["name", "other_name"])
-    add("evaluate_path", evaluate_path, "Sample a path at a normalized position (0 to 1): returns the evaluated point or transform.", {"name": name, "position": {"type": "number", "minimum": 0, "maximum": 1}, "frame": frame}, ["name", "position"])
+    add("evaluate_path", evaluate_path, "Not supported: iClone's RIPath.Evaluate returns no point; always errors and points to get_path_points / set_path_position + get_transform.", {"name": name, "position": {"type": "number", "minimum": 0, "maximum": 1}, "frame": frame}, ["name", "position"])
     add("get_path_follow_state", get_path_follow_state, "Read how an object follows its path (follow, terrain, forward axis).", {"name": name, "frame": frame}, ["name"])
     add("set_path_follow_state", set_path_follow_state, "Set how an object follows its path: follow, follow_terrain, follow_axis (x, y, z, -x, -y, -z).", {"name": name, "frame": frame, "follow": {"type": "boolean"}, "follow_terrain": {"type": "boolean"}, "follow_axis": {"type": "string", "enum": list(_AXES)}}, ["name"])

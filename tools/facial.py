@@ -5,7 +5,7 @@ import RLPy
 from tools.avatar import _avatar
 import math
 
-from tools.common import frame_time, ms_time, require_success, rl_string, time_ms
+from tools.common import frame_time, items, ms_time, require_success, rl_string, time_ms
 
 
 def _face(args):
@@ -181,6 +181,8 @@ def add_face_clip(args):
     avatar, face = _face(args)
     start = frame_time(args.get("frame"))
     if "expressions" in args:
+        if int(args.get("interval_ms", 0)) <= 0:  # smoke r3: interval 0 makes a zero-length clip that iClone refuses
+            raise ValueError("interval_ms must be greater than 0 for an expression clip (time between the expression key rows)")
         strengths = _strengths(args["strengths"])
         require_success(face.AddExpressionClip(start, args["clip_name"], args["expressions"], strengths, ms_time(args.get("interval_ms", 0))), "iClone could not add the expression clip")
     else:
@@ -232,8 +234,8 @@ def get_viseme_words(args):
 
 def get_viseme_keys(args):
     avatar, viseme = _viseme(args)
-    # the vector hands back bare SwigPyObjects without methods: call the class functions on them
-    keys = [{"viseme_id": int(RLPy.RVisemeKey.GetID(k)), "weight": RLPy.RVisemeKey.GetWeight(k), "time": _t(RLPy.RKey.GetTime(k))} for k in viseme.GetVisemeKeys()]
+    # iterating the vector yields bare SwigPyObjects; indexing it gives real RVisemeKey objects
+    keys = [{"viseme_id": int(k.GetID()), "weight": k.GetWeight(), "time": _t(k.GetTime())} for k in items(viseme.GetVisemeKeys())]
     return {"avatar": avatar.GetName(), "key_count": len(keys), "keys": keys}
 
 
@@ -275,7 +277,8 @@ def text_to_viseme_data(args):
 
 def change_talking_style(args):
     avatar, viseme = _viseme(args)
-    require_success(viseme.ChangeTalkingStyle(_clip_at(viseme, int(args["clip_index"])), args["preset"]), "iClone could not change the talking style")
+    require_success(viseme.ChangeTalkingStyle(_clip_at(viseme, int(args["clip_index"])), args["preset"]),
+                    "iClone could not change the talking style (RLPy exposes no list of preset names; use the exact name of a talking-style preset from iClone's Talking Style panel, on a viseme clip made from audio)")
     return {"status": "ok", "avatar": avatar.GetName(), "clip_index": int(args["clip_index"]), "preset": args["preset"]}
 
 
@@ -294,12 +297,17 @@ def add_viseme_clip(args):
         option.SetSmoothEnable(*[part in smoothing for part in parts])
         option.SetSmoothValue(*[float(smoothing.get(part, 100)) for part in parts])
         result = viseme.AddVisemeOptionClip(option, start, name)
+        if result != RLPy.RStatus.Success:
+            raise RuntimeError("iClone could not add the viseme clip with smooth options (cause unknown: AddVisemeOptionClip refused; it may need an existing viseme clip at that frame)")
     elif "length_ms" in args:
         result = viseme.AddVisemesClip(start, name, ms_time(args["length_ms"]))
     else:
         raise ValueError("Give length_ms (empty clip) or smooth (per-part strength/smooth clip)")
     require_success(result, "iClone could not add the viseme clip")
-    return {"status": "ok", "avatar": avatar.GetName(), "clip_name": name}
+    reply = {"status": "ok", "avatar": avatar.GetName(), "clip_name": name}
+    if viseme.GetClipByTime(start) is None:  # smoke r3: the empty clip went to frame 0, not the requested frame
+        reply["warning"] = "no viseme clip is at the requested frame: iClone may have ignored the start time; check get_clip_details (track viseme)"
+    return reply
 
 
 def add_viseme_clip_with_data(args):
@@ -365,7 +373,9 @@ def save_facial_profile(args):
     path = os.path.abspath(args["path"])
     if not os.path.isdir(os.path.dirname(path)):
         raise FileNotFoundError("Output folder not found: %s" % os.path.dirname(path))
-    require_success(profile.SaveProfile(path), "iClone could not save the facial profile")
+    if profile.GetProfileType() == RLPy.EFacialProfile__None:
+        raise RuntimeError("The avatar has no facial profile to save (profile type None)")
+    require_success(profile.SaveProfile(path), "iClone could not save the facial profile (cause unknown; smoke r3 failed on a CC5 MetaHuman profile with an existing folder)")
     return {"status": "ok", "avatar": avatar.GetName(), "path": path}
 
 
@@ -396,7 +406,7 @@ def register(registry):
     add("get_expression_bone_rotation", get_expression_bone_rotation, "Read the rotation (degrees) a facial bone takes in an expression.", {"bone": {"type": "string"}, "expression": {"type": "string"}}, ["bone", "expression"])
     add("set_face_pose_mode", set_face_pose_mode, "Report (and with enable=true switch to) the current pose mode of the face (Character Creator only).", {"enable": {"type": "boolean"}})
     add("get_face_clips", get_face_clips, "List the facial clips with their start and length.")
-    add("add_face_clip", add_face_clip, "Add a facial clip at a frame (default current). With expressions + strengths it is an expression clip, otherwise empty with length_ms.", {"clip_name": {"type": "string"}, "frame": frame, "length_ms": {"type": "integer", "minimum": 1}, "expressions": strings, "strengths": {"type": "array", "items": {"type": "number"}}, "interval_ms": {"type": "integer", "minimum": 0}}, ["clip_name"])
+    add("add_face_clip", add_face_clip, "Add a facial clip at a frame (default current). With expressions + strengths it is an expression clip, otherwise empty with length_ms.", {"clip_name": {"type": "string"}, "frame": frame, "length_ms": {"type": "integer", "minimum": 1}, "expressions": strings, "strengths": {"type": "array", "items": {"type": "number"}}, "interval_ms": {"type": "integer", "minimum": 1, "description": "Required with expressions: time between the key rows."}}, ["clip_name"])
     add("break_face_clip", break_face_clip, "Split the facial clip at a frame.", {"frame": frame}, ["frame"])
     add("delete_face_clip", delete_face_clip, "Delete a facial clip by index. Destructive.", {"clip_index": {"type": "integer", "minimum": 0}, "confirm": {"type": "string", "enum": ["DELETE_CLIP"]}}, ["clip_index", "confirm"])
     add("import_expression", import_expression, "Import or update expressions from source/target mesh files, optionally for a wrinkle face part.", {"settings": {"type": "array", "items": {"type": "object", "properties": {"source": {"type": "string"}, "target": {"type": "string"}, "wrinkle_part": {"type": "string", "description": "blink, brow_drop, brow_raise, cheek, chin, jaw, mouth_stretch, neck, nose, purse_lips, smile, squint or sneer."}}, "required": ["source", "target"]}}}, ["settings"])

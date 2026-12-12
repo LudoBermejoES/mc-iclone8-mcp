@@ -1,7 +1,7 @@
 """Skeleton, HIK effectors, reach, look-at, shaping morphs, clothes and hair of avatars."""
 import RLPy
 from tools.avatar import _avatar, _add, _t, _S, _N, _I, _B, enum_value, need_confirm, need_skeleton
-from tools.common import frame_time, ms_time, require_success, rl_string, time_ms
+from tools.common import frame_time, items, ms_time, require_success, rl_string, time_ms
 from tools.objects import find_by_name
 
 EFFECTORS = ["Hip", "LeftFoot", "RightFoot", "LeftHand", "RightHand", "LeftKnee", "RightKnee", "LeftElbow", "RightElbow",
@@ -130,7 +130,7 @@ def get_hik_state(args):
                 "time_ms": time_ms(k.GetTime()), "key_type": rl_string(k.GetKeyType()), "force_reach": k.GetForceReach(),
                 "rotation_active": k.GetRotationActive(), "transition_ms": time_ms(k.GetTransitionRange()),
                 "target": k.GetTargetObject().GetName() if k.GetTargetObject() is not None else None,
-            } for k in hik.GetReachKeys(eff)]
+            } for k in items(hik.GetReachKeys(eff))]
         out[name] = entry
     return {"avatar": avatar.GetName(), "effectors": out}
 
@@ -185,7 +185,7 @@ def remove_reach_key(args):
     if hik is None:
         raise RuntimeError("Avatar has no HIK effector component")
     eff = _eff(args["effector"])
-    for key in hik.GetReachKeys(eff):
+    for key in items(hik.GetReachKeys(eff)):
         if time_ms(key.GetTime()) == int(args["time_ms"]):
             require_success(hik.RemoveReachKey(eff, key), "iClone could not remove the reach key")
             return {"status": "ok", "avatar": avatar.GetName(), "effector": args["effector"], "time_ms": int(args["time_ms"])}

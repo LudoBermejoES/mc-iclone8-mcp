@@ -15,18 +15,34 @@ def to_vec3(value, default=(0.0, 0.0, 0.0)):
     return RLPy.RVector3(value.get("x", default[0]), value.get("y", default[1]), value.get("z", default[2]))
 
 
+def _euler_matrix(rx, ry, rz, transpose, zyx):
+    """Row-major 3x3 rotation from Euler radians (nine floats; RMatrix3.FromEulerAngle's return fits no constructor)."""
+    cx, sx, cy, sy, cz, sz = math.cos(rx), math.sin(rx), math.cos(ry), math.sin(ry), math.cos(rz), math.sin(rz)
+    x = [[1, 0, 0], [0, cx, -sx], [0, sx, cx]]
+    y = [[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]]
+    z = [[cz, -sz, 0], [sz, cz, 0], [0, 0, 1]]
+    a, b, c = (z, y, x) if zyx else (x, y, z)
+    m = [[sum(a[i][k] * sum(b[k][j2] * c[j2][j] for j2 in range(3)) for k in range(3)) for j in range(3)] for i in range(3)]
+    if transpose:
+        m = [list(r) for r in zip(*m)]
+    return m
+
+
 def euler_to_quat(degrees):
+    """RQuaternion for Euler degrees (XYZ order). iClone's matrix convention is not documented, so try the four
+    product/transpose layouts and keep the one whose ToEulerAngle(XYZ) gives the input angles back."""
     degrees = degrees or {}
-    # FromEulerAngle returns the CMatrix<3,float> base type; FromRotationMatrix only accepts an RMatrix3 built from it
-    matrix = RLPy.RMatrix3(RLPy.RMatrix3.FromEulerAngle(
-        RLPy.EEulerOrder_XYZ,
-        math.radians(degrees.get("x", 0)),
-        math.radians(degrees.get("y", 0)),
-        math.radians(degrees.get("z", 0)),
-    ))
-    quaternion = RLPy.RQuaternion()
-    quaternion.FromRotationMatrix(matrix)
-    return quaternion
+    angles = [math.radians(degrees.get(k, 0)) for k in "xyz"]
+    for zyx in (False, True):
+        for transpose in (False, True):
+            m = _euler_matrix(*angles, transpose=transpose, zyx=zyx)
+            matrix = RLPy.RMatrix3(*[m[i][j] for i in range(3) for j in range(3)])
+            back = matrix.ToEulerAngle(RLPy.EEulerOrder_XYZ)
+            if all(abs(math.atan2(math.sin(a - b), math.cos(a - b))) < 1e-3 for a, b in zip(angles, (back.x, back.y, back.z))):
+                quaternion = RLPy.RQuaternion()
+                quaternion.FromRotationMatrix(matrix)
+                return quaternion
+    raise RuntimeError("Could not build a rotation for %s (no matrix layout round-trips through ToEulerAngle)" % degrees)
 
 
 def quat_to_euler(quaternion):

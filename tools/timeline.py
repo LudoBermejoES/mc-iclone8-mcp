@@ -59,7 +59,10 @@ def set_timeline(args):
     else:
         raise ValueError("frame, seconds, milliseconds or timecode is required")
     require_success(RLPy.RGlobal.SetTime(target), "iClone could not change timeline position")
-    return get_timeline({})
+    result = get_timeline({})
+    if _frame(target, fps) != result["current_frame"]:  # iClone clamps to the project length without an error
+        result["warning"] = "requested frame %d, but iClone clamped the position to frame %d (project length %s)" % (_frame(target, fps), result["current_frame"], result.get("project_length_frame"))
+    return result
 
 
 def set_timeline_range(args):

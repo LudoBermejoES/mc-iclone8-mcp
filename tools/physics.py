@@ -15,6 +15,9 @@ def _physics(name):
     return obj, component
 
 
+_SOFT_HINT = ". PhysX physics needs a soft-cloth material (cloth, hair or an accessory with a PhysX soft-body material); an avatar body or a plain prop has none, and get_physics lists meshes whether or not they are soft"
+
+
 def get_physics(args):
     """Read physics state; names of PhysX properties/collisions are passed in, then their values are returned."""
     obj, physics = _physics(args["name"])
@@ -42,23 +45,23 @@ def set_physics(args):
     obj, physics = _physics(args["name"])
     done = []
     if "activate" in args:
-        require_success(physics.SetActivatePhysicsEnable(bool(args["activate"])), "iClone could not change the physics activation")
+        require_success(physics.SetActivatePhysicsEnable(bool(args["activate"])), "iClone could not change the physics activation" + _SOFT_HINT)
         done.append("activate")
     if any(k in args for k in ("gravity", "property", "collision", "collision_enable")):
         mesh, material = args.get("mesh_name"), args.get("material_name")
         if not mesh or not material:
             raise ValueError("mesh_name and material_name are required for gravity, property and collision changes")
         if "gravity" in args:
-            require_success(physics.SetObjectGravityEnable(mesh, material, bool(args["gravity"])), "iClone could not change gravity")
+            require_success(physics.SetObjectGravityEnable(mesh, material, bool(args["gravity"])), "iClone could not change gravity" + _SOFT_HINT)
             done.append("gravity")
         if "property" in args:
-            require_success(physics.SetSoftPhysXProperty(mesh, material, args["property"], float(args["value"])), "iClone could not set the PhysX property")
+            require_success(physics.SetSoftPhysXProperty(mesh, material, args["property"], float(args["value"])), "iClone could not set the PhysX property" + _SOFT_HINT)
             done.append("property")
         if "collision" in args:
-            require_success(physics.SetSoftPhysXCollisionValue(mesh, material, args["collision"], float(args["value"])), "iClone could not set the collision value")
+            require_success(physics.SetSoftPhysXCollisionValue(mesh, material, args["collision"], float(args["value"])), "iClone could not set the collision value" + _SOFT_HINT)
             done.append("collision")
         if "collision_enable" in args:
-            require_success(physics.SetSoftPhysXCollisionEnable(mesh, material, args["collision_name"], bool(args["collision_enable"])), "iClone could not change the collision checkbox")
+            require_success(physics.SetSoftPhysXCollisionEnable(mesh, material, args["collision_name"], bool(args["collision_enable"])), "iClone could not change the collision checkbox" + _SOFT_HINT)
             done.append("collision_enable")
     return {"status": "ok", "name": obj.GetName(), "applied": done}
 

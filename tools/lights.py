@@ -79,8 +79,11 @@ def save_light_file(args):
             if not os.path.isdir(os.path.dirname(path)):
                 raise ValueError("Output folder not found: %s" % os.path.dirname(path))
             method = getattr(light, method_name, None)
-            if method is None or method(path) != RLPy.RStatus.Success:
-                raise RuntimeError("iClone could not save the light file")
+            if method is None:
+                raise ValueError("%s (%s) has no %s: only spot and point lights can export an IES profile or rect texture" % (light.GetName(), rl_string(light.GetType()), method_name))
+            if method(path) != RLPy.RStatus.Success:
+                raise RuntimeError("iClone could not save the light file: %s has no %s to save. Load one first with set_light (%s)" % (
+                    light.GetName(), "IES profile" if key == "ies_path" else "rect texture", "ies_path" if key == "ies_path" else "rect_texture_path"))
     return {"status": "ok", "name": light.GetName()}
 
 

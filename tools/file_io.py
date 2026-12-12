@@ -130,6 +130,11 @@ def load_facial_profile(args):
     if not os.path.isfile(path):
         raise FileNotFoundError("Facial profile not found: %s" % path)
     obj = _target(args)
+    components = [getattr(obj, getter, lambda: None)() for getter in ("GetFaceComponent", "GetVisemeComponent")]
+    clips = sum(c.GetClipCount() for c in components if c is not None)
+    if clips and args.get("confirm") != "ACCEPT_BAKE_DIALOG":
+        # iClone then opens a modal "bake expression or viseme clips" box that blocks every tool until the user answers it (smoke r3)
+        raise ValueError("%s has %d face/viseme clip(s): iClone would open a modal dialog asking to bake them first. Delete the clips, or set confirm to ACCEPT_BAKE_DIALOG once the user accepts answering that dialog in iClone" % (obj.GetName(), clips))
     status_ok(RLPy.RFileIO.LoadFacialProfile(path, obj, bool(args.get("record_step", True)), bool(args.get("keep_eye_blink_jaw_open", False))), "load the facial profile")
     return {"status": "ok", "name": obj.GetName(), "path": path}
 
@@ -173,5 +178,5 @@ def register(registry):
     add("load_fbx", load_fbx, "Import an FBX file as a character, humanoid, creature or prop.", {"path": S, "import_as": {"type": "string", "enum": enum_names("EImportFbxOption")}, "fbxkey_path": S, "nude_template_path": S, "record_step": B}, ["path"])
     add("load_clothes_from_fbx", load_clothes_from_fbx, "Load clothes from an FBX onto an avatar; reports the meshes that failed.", {"name": NAME, "path": S}, ["name", "path"])
     add("convert_fbx_to_rlmotion", convert_fbx_to_rlmotion, "Convert a motion FBX to an iMotion file in a folder. Opens iClone's modal FBX Import Settings dialog (the smoke run left it open on a prop FBX), so it needs confirm OPENS_IMPORT_DIALOG and a character-motion FBX.", {"confirm": {"type": "string", "enum": ["OPENS_IMPORT_DIALOG"]}, "path": S, "output_folder": S, "tpose_path": S, "thumbnail_path": S, "thumbnail_seconds": {"type": "number"}}, ["path", "output_folder", "confirm"])
-    add("load_facial_profile", load_facial_profile, "Load a facial profile file onto an avatar.", {"name": NAME, "path": S, "record_step": B, "keep_eye_blink_jaw_open": B}, ["name", "path"])
+    add("load_facial_profile", load_facial_profile, "Load a facial profile file onto an avatar. Refused when the avatar has face or viseme clips: iClone would open a modal dialog (bake the clips?) that blocks every tool until the user answers it. confirm=ACCEPT_BAKE_DIALOG overrides, only when the user accepts that dialog.", {"name": NAME, "path": S, "record_step": B, "keep_eye_blink_jaw_open": B, "confirm": {"type": "string", "enum": ["ACCEPT_BAKE_DIALOG"]}}, ["name", "path"])
     add("get_file_tags", get_file_tags, "Read the user or developer tags in an iClone content file header.", {"path": S, "tag_type": {"type": "string", "enum": enum_names("ETagType")}}, ["path"])

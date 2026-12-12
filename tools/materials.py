@@ -301,9 +301,12 @@ def set_material_options(args):
     if args.get("make_unique"):
         require_success(component.MakeUnique(mesh_name, material_name), "iClone could not make the material unique")
         done.append("make_unique")
+    warnings = []
     if "two_sided" in args:
         require_success(component.SetTwoSidedMaterial(mesh_name, material_name, bool(args["two_sided"])), "iClone could not set two-sided")
         done.append("two_sided")
+        if bool(component.IsTwoSidedMaterial(mesh_name, material_name)) != bool(args["two_sided"]):  # smoke r3: Success returned, value unchanged
+            warnings.append("two_sided still reads %s after setting it: iClone accepted the call but did not apply it" % (not args["two_sided"]))
     if "reflection_enabled" in args:
         require_success(component.SetReflectionEnable(mesh_name, material_name, bool(args["reflection_enabled"])), "iClone could not set reflection")
         done.append("reflection_enabled")
@@ -350,7 +353,10 @@ def set_material_options(args):
     if "new_name" in args:  # last: later calls would need the new name
         require_success(component.SetMaterialName(mesh_name, material_name, args["new_name"]), "iClone could not rename the material")
         done.append("new_name")
-    return {"status": "ok", "name": obj.GetName(), "material_index": index, "applied": done}
+    result = {"status": "ok", "name": obj.GetName(), "material_index": index, "applied": done}
+    if warnings:
+        result["warnings"] = warnings
+    return result
 
 
 def set_material_image_color(args):
@@ -400,6 +406,9 @@ def load_material_file(args):
 
 def copy_material(args):
     """Copy one material's settings onto another material (same or other object)."""
+    if args.get("target_name") and args["target_name"] != args["name"]:
+        # CopyMaterial runs on one RIMaterialComponent and names meshes of that component only (smoke r3: cross-object copy fails)
+        raise ValueError("copy_material works inside one object: iClone has no cross-object material copy. Use the same name for target_name, or set the values with set_material_* / load_material_file")
     src_obj, src_component, src_index, src_mesh, src_material = _material_target(args)
     dst_args = {"name": args.get("target_name", args["name"]), "material_index": args.get("target_material_index", 0)}
     dst_obj, dst_component, dst_index, dst_mesh, dst_material = _material_target(dst_args)

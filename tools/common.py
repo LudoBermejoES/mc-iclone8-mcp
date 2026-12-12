@@ -47,3 +47,8 @@ def rl_string(value):
         except Exception:
             pass
     return str(value)
+
+
+def items(vector):
+    """Elements of a SWIG std::vector by index: iterating the vector yields bare SwigPyObjects (smoke r3)."""
+    return [vector[i] for i in range(len(vector))]

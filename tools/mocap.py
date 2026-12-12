@@ -59,6 +59,12 @@ def get_mocap_device(args):
     return {"device_id": device.GetDeviceID(), "type": rl_string(device.GetDeviceType()), "avatars": avatars}
 
 
+def _registered_hint(device_id):
+    if _manager().IsDeviceExist(device_id):
+        return ""
+    return " (the device is held only by this plugin: iClone's mocap manager does not list it, which is why avatar and look-at operations on it fail; use a device set up in iClone's Motion LIVE panel)"
+
+
 def mocap_add_device(args):
     """Register a body, hand or facial mocap device slot by id. Does not connect hardware or start capture."""
     manager = _manager()
@@ -66,7 +72,7 @@ def mocap_add_device(args):
     adder = {"body": manager.AddBodyDevice, "hand": manager.AddHandDevice, "facial": manager.AddFacialDevice}.get(kind)
     if adder is None:
         raise ValueError("type must be body, hand or facial")
-    if manager.IsDeviceExist(args["device_id"]):
+    if manager.IsDeviceExist(args["device_id"]) or args["device_id"] in _DEVICES:  # IsDeviceExist is False for devices added here (smoke r3)
         raise ValueError("Mocap device already exists: %s" % args["device_id"])
     device = adder(args["device_id"])
     if device is None:
@@ -82,7 +88,11 @@ def mocap_remove_device(args):
     manager = _manager()
     if args.get("device_id"):
         _device(args["device_id"])
-        require_success(manager.RemoveDevice(args["device_id"]), "iClone could not remove the device")
+        if manager.IsDeviceExist(args["device_id"]):
+            require_success(manager.RemoveDevice(args["device_id"]), "iClone could not remove the device")
+        elif args["device_id"] not in _DEVICES:
+            raise RuntimeError("iClone could not remove the device")
+        # a device added here is not known to the manager (RemoveDevice fails on it): dropping our reference frees it
         _DEVICES.pop(args["device_id"], None)
     else:
         require_success(manager.RemoveAllDevices(), "iClone could not remove the devices")
@@ -96,7 +106,7 @@ def set_mocap_device_avatars(args):
     action = args["action"]
     avatar = _avatar(args["avatar"])
     if action == "add":
-        require_success(device.AddAvatar(avatar), "iClone could not add the avatar to the device")
+        require_success(device.AddAvatar(avatar), "iClone could not add the avatar to the device" + _registered_hint(args["device_id"]))
     elif action == "remove":
         require_success(device.RemoveAvatar(avatar), "iClone could not remove the avatar from the device")
     elif action in ("enable", "disable"):
@@ -140,7 +150,7 @@ def set_facial_look_at(args):
         raise ValueError("Device is not a facial device: %s" % args["device_id"])
     avatar = _avatar(args["avatar"])
     if args.get("target"):
-        require_success(device.SetFacialLookAt(avatar, find_by_name(args["target"]), float(args.get("head_weight", 0.5))), "iClone could not set look-at target")
+        require_success(device.SetFacialLookAt(avatar, find_by_name(args["target"]), float(args.get("head_weight", 0.5))), "iClone could not set look-at target" + _registered_hint(args["device_id"]))
     if "enable" in args:
         require_success(device.EnableFacialLookAt(avatar, bool(args["enable"])), "iClone could not change look-at")
     return {"avatar": args["avatar"]}

@@ -1,7 +1,7 @@
 import os
 
 import RLPy
-from tools.common import require_success, rl_string
+from tools.common import require_success, rl_string, time_ms
 
 
 def _avatar(name=None):
@@ -149,7 +149,9 @@ def set_clip_loop_count(args):
         raise RuntimeError("Clip reports no loop count; cannot derive one cycle length")
     cycle = clip.GetLength().ToInt() / float(current)
     require_success(clip.SetLength(RLPy.RTime.FromValue(int(round(cycle * loop_count)))), "iClone could not set clip length")
-    return {"status": "ok", "avatar": avatar.GetName(), "clip_index": index, "loop_count": clip.GetLoopCount()}
+    # GetLoopCount is not a cycle count (it stays 1.0 after the change), so report what was set; the factor is relative to the length before the call
+    return {"status": "ok", "avatar": avatar.GetName(), "clip_index": index, "loop_count": loop_count,
+            "length_ms": time_ms(clip.GetLength()), "note": "loop_count multiplies the clip length it had before this call; calling again multiplies again"}
 
 
 def _named(items):
@@ -187,16 +189,28 @@ def get_floor_contact(args):
 def set_floor_contact(args):
     """Set one floor-contact value, and/or auto-adjust the foot height."""
     avatar = _avatar(args.get("avatar_name"))
-    done = []
+    done, warnings = [], []
     if args.get("contact") is not None:
-        require_success(avatar.SetFloorContactValue(enum_value("EFloorContactType", args["contact"]), float(args["value"])), "iClone could not set the floor contact value")
+        kind = enum_value("EFloorContactType", args["contact"])
+        before = avatar.GetFloorContactValue(kind)
+        require_success(avatar.SetFloorContactValue(kind, float(args["value"])), "iClone could not set the floor contact value")
         done.append("contact")
+        after = avatar.GetFloorContactValue(kind)
+        if abs(after - float(args["value"])) > 1e-3:  # smoke r3: SetFloorContactValue returned Success but the value did not change
+            warnings.append("%s still reads %s after setting %s (was %s): iClone accepted the call but did not apply it" % (args["contact"], after, args["value"], before))
     if args.get("auto_adjust_foot_height"):
+        foot = enum_value("EFloorContactType", "FootBottom")
+        before = avatar.GetFloorContactValue(foot)
         require_success(avatar.AutoAdjustFootHeight(), "iClone could not auto-adjust the foot height")
         done.append("auto_adjust_foot_height")
+        if avatar.GetFloorContactValue(foot) == before:
+            warnings.append("FootBottom is unchanged (%s) after auto_adjust_foot_height: nothing visible was adjusted" % before)
     if not done:
         raise ValueError("Give contact + value and/or auto_adjust_foot_height")
-    return {"status": "ok", "avatar": avatar.GetName(), "applied": done}
+    result = {"status": "ok", "avatar": avatar.GetName(), "applied": done}
+    if warnings:
+        result["warnings"] = warnings
+    return result
 
 
 def set_avatar_options(args):

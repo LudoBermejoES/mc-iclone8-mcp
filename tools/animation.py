@@ -243,6 +243,7 @@ def optimize_float_keys(args):
         raise ValueError("The control has %d keys; optimizing needs at least 2" % control.GetKeyCount())
     if int(args["end_frame"]) <= int(args["start_frame"]):
         raise ValueError("end_frame must be after start_frame")
+    # `error` is in the control's own value units (PathPosition runs 0-1): r3 removed nothing at 0.01 on keys 0/0.6716/.../1
     require_success(control.OptimizeKeys(frame_time(args["start_frame"]), frame_time(args["end_frame"]), RLPy.RGlobal.GetFps(), float(args.get("error", 0.5))), "iClone could not optimize the keys")
     return {"status": "ok", "object": obj.GetName(), "control": args["control"]}
 
@@ -268,4 +269,4 @@ def register(registry):
     add("set_control_key_transition", set_control_key_transition, "Set the interpolation type and strength of the key at a frame, on any control.", dict(control, frame=frame, transition=trans, strength={"type": "number", "minimum": 0, "maximum": 100}), ["name", "control", "frame", "transition"])
     add("move_control_keys", move_control_keys, "Move one key (frame + offset_frames) or all keys of a control (start_frame: they begin there).", dict(control, frame=frame, offset_frames={"type": "integer"}, start_frame=frame), ["name", "control"])
     add("remove_control_keys", remove_control_keys, "Remove keys of a control by index, frame, frame range, or all. Destructive.", dict(control, index={"type": "integer", "minimum": 0}, frame=frame, start_frame=frame, end_frame=frame, exclude_bound={"type": "boolean"}, all={"type": "boolean"}, confirm={"type": "string", "enum": [CONTROL_CONFIRM]}), ["name", "control", "confirm"])
-    add("optimize_float_keys", optimize_float_keys, "Reduce redundant keys of a float control between two frames within an error tolerance.", dict(control, start_frame=frame, end_frame=frame, error={"type": "number", "minimum": 0}), ["name", "control", "start_frame", "end_frame"])
+    add("optimize_float_keys", optimize_float_keys, "Reduce redundant keys of a float control between two frames. error is the tolerance in the control's own value units (default 0.5: for a 0-1 control such as PathPosition pass a small value like 0.01 and expect few removals); the reply does not count removed keys, read get_control_keys after.", dict(control, start_frame=frame, end_frame=frame, error={"type": "number", "minimum": 0}), ["name", "control", "start_frame", "end_frame"])
