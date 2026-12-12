@@ -65,6 +65,11 @@ file). The tool that opened it does not return, and every other tool waits behin
 report its title and text, and press `Cancel`/`No`/`Close`. Any other button (OK, Yes,
 Bake) needs `confirm="ANSWER_DIALOG"` and the user's yes. Call `get_open_dialogs` whenever
 a call takes more than about 20 seconds.
+If `answer_dialog` cannot reach the dialog (it does not list it, or an old plugin is
+loaded), use Windows UI Automation from outside: `scripts/answer_dialog.ps1 -List`, then
+`-Match "<text>" -Button Cancel` (from WSL: `powershell.exe -NoProfile -ExecutionPolicy
+Bypass -File "$(wslpath -w <repo>/scripts/answer_dialog.ps1)" ...`). Never take
+screenshots of the whole screen to read a dialog.
 
 ## Confirmation values
 

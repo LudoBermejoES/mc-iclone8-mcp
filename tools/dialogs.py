@@ -12,8 +12,9 @@ import time
 
 try:
     from PySide2 import QtCore, QtWidgets
+    import shiboken2
 except ImportError:  # outside iClone (tests)
-    QtCore = QtWidgets = None
+    QtCore = QtWidgets = shiboken2 = None
 
 _SAFE_BUTTONS = {"cancel", "no", "close", "abort", "ignore", "skip"}
 _CONFIRM = "ANSWER_DIALOG"
@@ -25,6 +26,11 @@ def _clean(text):
     return str(text).replace("&", "").strip()
 
 
+def _key(widget):
+    # id() of a PySide wrapper changes on every lookup; the C++ pointer is stable.
+    return str(shiboken2.getCppPointer(widget)[0])
+
+
 def _describe(widget):
     texts = []
     if isinstance(widget, QtWidgets.QMessageBox):
@@ -32,7 +38,7 @@ def _describe(widget):
     else:
         texts = [label.text() for label in widget.findChildren(QtWidgets.QLabel) if label.isVisible()]
     buttons = [_clean(b.text()) for b in widget.findChildren(QtWidgets.QAbstractButton) if b.isVisible() and b.isEnabled() and _clean(b.text())]
-    return {"id": str(id(widget)), "title": widget.windowTitle(), "text": "\n".join(t for t in texts if t), "buttons": buttons}
+    return {"id": _key(widget), "title": widget.windowTitle(), "text": "\n".join(t for t in texts if t), "buttons": buttons}
 
 
 def _open_dialogs():
@@ -53,16 +59,16 @@ def _tick():
                 request = _requests.get_nowait()
             except queue.Empty:
                 break
-            request["result"] = _press(dialogs, request["dialog_id"], request["button"])
+            request["result"] = _press(dialogs, request["dialog_id"], request["text_contains"], request["button"])
             request["done"].set()
     except Exception as error:  # never let the timer die
         _snapshot["error"] = str(error)
 
 
-def _press(dialogs, dialog_id, button):
-    targets = [w for w in dialogs if dialog_id is None or str(id(w)) == dialog_id]
+def _press(dialogs, dialog_id, text_contains, button):
+    targets = [w for w in dialogs if (dialog_id is None or _key(w) == dialog_id) and (not text_contains or text_contains.lower() in (_describe(w)["title"] + "\n" + _describe(w)["text"]).lower())]
     if not targets:
-        return {"status": "error", "message": "No open dialog%s" % ("" if dialog_id is None else " with id %s" % dialog_id)}
+        return {"status": "error", "message": "No open dialog matches", "dialogs": [_describe(w) for w in dialogs]}
     widget = targets[-1]
     for candidate in widget.findChildren(QtWidgets.QAbstractButton):
         if candidate.isVisible() and candidate.isEnabled() and _clean(candidate.text()).lower() == button.lower():
@@ -96,7 +102,7 @@ def answer_dialog(args):
     button = str(args["button"])
     if _clean(button).lower() not in _SAFE_BUTTONS and args.get("confirm") != _CONFIRM:
         raise ValueError("Pressing '%s' may change the scene; pass confirm='%s' when the user asked for it (Cancel/No/Close need no confirm)" % (button, _CONFIRM))
-    request = {"dialog_id": args.get("dialog_id"), "button": _clean(button), "done": threading.Event()}
+    request = {"dialog_id": args.get("dialog_id"), "text_contains": args.get("text_contains"), "button": _clean(button), "done": threading.Event()}
     _requests.put(request)
     if not request["done"].wait(float(args.get("timeout_s", 5))):
         raise TimeoutError("The dialog watcher did not answer; the GUI thread may be blocked outside a Qt event loop")
@@ -107,4 +113,4 @@ def register(registry):
     if QtWidgets is not None and QtWidgets.QApplication.instance() is not None:
         _start_watcher()
     registry["get_open_dialogs"] = {"handler": get_open_dialogs, "main_thread": False, "description": "List iClone's open modal dialogs (title, text, buttons). Works while a dialog blocks every other tool: call it when a tool hangs.", "inputSchema": {"type": "object", "properties": {}}}
-    registry["answer_dialog"] = {"handler": answer_dialog, "main_thread": False, "description": "Press a button of an open iClone dialog by its label. Cancel/No/Close need no confirm; any other button (OK, Yes, Bake...) needs confirm='%s' and the user's yes. The tool that opened the dialog then returns." % _CONFIRM, "inputSchema": {"type": "object", "properties": {"button": {"type": "string", "description": "Button label, case-insensitive, without '&'"}, "dialog_id": {"type": "string", "description": "From get_open_dialogs; default the topmost dialog"}, "confirm": {"type": "string", "enum": [_CONFIRM]}, "timeout_s": {"type": "number"}}, "required": ["button"]}}
+    registry["answer_dialog"] = {"handler": answer_dialog, "main_thread": False, "description": "Press a button of an open iClone dialog by its label. Cancel/No/Close need no confirm; any other button (OK, Yes, Bake...) needs confirm='%s' and the user's yes. The tool that opened the dialog then returns." % _CONFIRM, "inputSchema": {"type": "object", "properties": {"button": {"type": "string", "description": "Button label, case-insensitive, without '&'"}, "dialog_id": {"type": "string", "description": "From get_open_dialogs; default the topmost dialog"}, "text_contains": {"type": "string", "description": "Pick the dialog whose title or text contains this (case-insensitive)"}, "confirm": {"type": "string", "enum": [_CONFIRM]}, "timeout_s": {"type": "number"}}, "required": ["button"]}}
