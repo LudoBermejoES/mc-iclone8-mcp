@@ -24,12 +24,18 @@ def _call(name, *args, default=None):
 def _content_parent(args):
     """Folder to list: an explicit `parent`, or the default content folder of a template root such as Props."""
     if args.get("parent"):
-        parent = args["parent"]
+        parent = str(args["parent"]).replace("\\", "/")
     else:
-        parent = RLPy.RApplication.GetDefaultContentFolder(enum_value("ETemplateRootFolder", args.get("root", "Character")))
-    if not parent or not os.path.isdir(parent):
-        raise FileNotFoundError("Content folder not found: %s" % parent)
-    return parent
+        parent = str(RLPy.RApplication.GetDefaultContentFolder(enum_value("ETemplateRootFolder", args.get("root", "Character"))))
+    if not parent:
+        raise FileNotFoundError("No content folder for root %s" % args.get("root", "Character"))
+    # the content API takes template-relative folders ("$/Actor/Character"), not disk paths and not folders checked with os.path.isdir
+    if os.path.isabs(parent) or ":" in parent[:3]:
+        base = str(_call("GetTemplateDataPath") or "").replace("\\", "/").rstrip("/")
+        if base and parent.lower().startswith(base.lower() + "/"):
+            return "$/" + parent[len(base) + 1:].strip("/")
+        raise ValueError("%s is not under the template data path %s; use a '$/...' content folder" % (parent, base))
+    return parent if parent.startswith("$/") or parent == "$" else "$/" + parent.strip("/")
 
 
 def get_application_info(_args):

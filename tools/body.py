@@ -1,7 +1,7 @@
 """Skeleton, HIK effectors, reach, look-at, shaping morphs, clothes and hair of avatars."""
 import RLPy
 from tools.avatar import _avatar, _add, _t, _S, _N, _I, _B, enum_value, need_confirm, need_skeleton
-from tools.common import frame_time, require_success, rl_string
+from tools.common import frame_time, ms_time, require_success, rl_string, time_ms
 from tools.objects import find_by_name
 
 EFFECTORS = ["Hip", "LeftFoot", "RightFoot", "LeftHand", "RightHand", "LeftKnee", "RightKnee", "LeftElbow", "RightElbow",
@@ -75,7 +75,10 @@ def edit_body_clips(args):
     if action in ("merge", "flatten", "sample", "delete"):
         need_confirm(args, "EDIT_BODY_CLIPS")
     if action == "add":
-        result = skeleton.AddClip(frame_time(args.get("frame")))
+        # AddClip returns the new clip (RIClip), not an RStatus
+        if skeleton.AddClip(frame_time(args.get("frame"))) is None:
+            raise RuntimeError("iClone could not add the clip (is there a clip at that frame already?)")
+        result = RLPy.RStatus.Success
     elif action == "break":
         result = skeleton.BreakClip(frame_time(args.get("frame")))
     elif action == "merge":
@@ -124,8 +127,8 @@ def get_hik_state(args):
             entry[kind.lower()] = {"active": hik.GetActive(eff, t), "locked": hik.GetLock(eff, t)}
         if args.get("reach_keys"):
             entry["reach_keys"] = [{
-                "time_ms": k.GetTime().ToInt(), "key_type": rl_string(k.GetKeyType()), "force_reach": k.GetForceReach(),
-                "rotation_active": k.GetRotationActive(), "transition_ms": k.GetTransitionRange().ToInt(),
+                "time_ms": time_ms(k.GetTime()), "key_type": rl_string(k.GetKeyType()), "force_reach": k.GetForceReach(),
+                "rotation_active": k.GetRotationActive(), "transition_ms": time_ms(k.GetTransitionRange()),
                 "target": k.GetTargetObject().GetName() if k.GetTargetObject() is not None else None,
             } for k in hik.GetReachKeys(eff)]
         out[name] = entry
@@ -169,7 +172,7 @@ def add_reach_key(args):
         raise RuntimeError("Avatar has no HIK effector component")
     target = find_by_name(args["target"]) if args.get("target") else None
     key = RLPy.RReachKey(frame_time(args.get("frame")), bool(args.get("force_reach", False)), bool(args.get("rotation_active", True)),
-                         RLPy.RTime(int(args.get("transition_ms", 0))), target, enum_value("ReachKeyType", args.get("key_type", "Target")))
+                         ms_time(args.get("transition_ms", 0)), target, enum_value("ReachKeyType", args.get("key_type", "Target")))
     require_success(hik.AddReachKey(_eff(args["effector"]), key), "iClone could not add the reach key")
     return {"status": "ok", "avatar": avatar.GetName(), "effector": args["effector"]}
 
@@ -183,7 +186,7 @@ def remove_reach_key(args):
         raise RuntimeError("Avatar has no HIK effector component")
     eff = _eff(args["effector"])
     for key in hik.GetReachKeys(eff):
-        if key.GetTime().ToInt() == int(args["time_ms"]):
+        if time_ms(key.GetTime()) == int(args["time_ms"]):
             require_success(hik.RemoveReachKey(eff, key), "iClone could not remove the reach key")
             return {"status": "ok", "avatar": avatar.GetName(), "effector": args["effector"], "time_ms": int(args["time_ms"])}
     raise ValueError("No reach key at time_ms %s" % args["time_ms"])
@@ -217,7 +220,7 @@ def get_look_at_keys(args):
         if isinstance(result, tuple):  # SWIG may return (status, time)
             t = result[1]
         target = look.GetKeyTargetAt(i)
-        keys.append({"index": i, "time_ms": t.ToInt(), "target": target.GetName() if target is not None else None})
+        keys.append({"index": i, "time_ms": time_ms(t), "target": target.GetName() if target is not None else None})
     return {"avatar": avatar.GetName(), "key_count": len(keys), "keys": keys}
 
 
@@ -232,7 +235,7 @@ def add_look_at_key(args):
     if args.get("head_weight") is None and args.get("body_weight") is None and args.get("transition_ms") is None:
         result = look.AddLookAtKey(time, target)
     else:
-        result = look.AddLookAtKey(time, RLPy.RTime(int(args.get("transition_ms", 0))), target,
+        result = look.AddLookAtKey(time, ms_time(args.get("transition_ms", 0)), target,
                                    float(args.get("head_weight", 1.0)), float(args.get("body_weight", 0.0)), True, True)
     require_success(result, "iClone could not add the look-at key")
     return {"status": "ok", "avatar": avatar.GetName(), "target": args["target"]}
@@ -246,7 +249,7 @@ def remove_look_at_key(args):
     if look is None:
         raise RuntimeError("Avatar has no look-at component")
     target = find_by_name(args["target"])
-    require_success(look.RemoveLookAtKey(target, RLPy.RTime(int(args["start_ms"])), RLPy.RTime(int(args["end_ms"])), True, True), "iClone could not remove the look-at keys")
+    require_success(look.RemoveLookAtKey(target, ms_time(args["start_ms"]), ms_time(args["end_ms"]), True, True), "iClone could not remove the look-at keys")
     return {"status": "ok", "avatar": avatar.GetName(), "target": args["target"]}
 
 
@@ -341,7 +344,9 @@ def set_cloth(args):
 
 
 def convert_hair(args):
-    """Change a hair's hair type or face-hair type (give exactly one)."""
+    """Change a hair's hair type or face-hair type (give exactly one). Opens a modal dialog when the AutoSkin content is missing."""
+    if args.get("confirm") != "MAY_OPEN_DIALOG":
+        raise ValueError("convert_hair opens a blocking dialog in iClone when the AutoSkin content file is missing: set confirm to MAY_OPEN_DIALOG")
     avatar = _avatar(args.get("avatar_name"))
     hair = _find(avatar.GetHairs(), args["hair"])
     if bool(args.get("hair_type")) == bool(args.get("face_hair_type")):
@@ -372,4 +377,4 @@ def register(registry):
     _add(registry, "set_shaping_morph", set_shaping_morph, "Set a shaping morph's weight and/or display name by id, or run fix_eye_element.", _t({"id": _S, "weight": _N, "display_name": _S, "fix_eye_element": _B}))
     _add(registry, "get_cloth_info", get_cloth_info, "Cloth type, conforming state, and conform property values for the given conform_keys.", _t({"cloth": _S, "conform_keys": {"type": "array", "items": _S}}, ["cloth"]))
     _add(registry, "set_cloth", set_cloth, "Change a cloth: conforming, conform values, clothe type, skin weight transfer (template type), collision, or conversion to accessory (needs confirm CONVERT_CLOTH).", _t({"cloth": _S, "conforming_enabled": _B, "conform_values": {"type": "object", "additionalProperties": _N}, "clothe_type": {"type": "string", "enum": ["Unknown", "Upper", "Lower", "Shoes", "Gloves", "Accessory", "Coat", "UpperUnderwear", "LowerUnderwear"]}, "transfer_skin_weight_template": _S, "calculate_collision": _B, "convert_to_accessory": {"type": "boolean", "description": "Value is bCurrentShape"}, "confirm": {"type": "string", "description": "Exact value: CONVERT_CLOTH"}}, ["cloth"]))
-    _add(registry, "convert_hair", convert_hair, "Change a hair's type (Top, Base, Rear, Bangs, Accessory) or face-hair type (Eyebrows, Beard_Mustache, ...).", _t({"hair": _S, "hair_type": {"type": "string", "enum": ["UNKNOWN", "Hair_Top", "Hair_Base", "Hair_Rear", "Hair_Bangs", "Hair_Accessory"]}, "face_hair_type": {"type": "string", "enum": ["NOT_FACEHAIR", "Eyebrows", "Beard_Mustache", "Beard_Goatee", "Beard_Sideburns", "Beard_SoulPatch", "Beard_FullBeard", "Beard_Accessory"]}}, ["hair"]))
+    _add(registry, "convert_hair", convert_hair, "Change a hair's type (Top, Base, Rear, Bangs, Accessory) or face-hair type (Eyebrows, Beard_Mustache, ...). Can open a modal 'File does not exist' dialog in iClone (missing AutoSkin .rlHair content) that blocks the plugin until the user closes it; needs confirm MAY_OPEN_DIALOG.", _t({"confirm": {"type": "string", "enum": ["MAY_OPEN_DIALOG"]}, "hair": _S, "hair_type": {"type": "string", "enum": ["UNKNOWN", "Hair_Top", "Hair_Base", "Hair_Rear", "Hair_Bangs", "Hair_Accessory"]}, "face_hair_type": {"type": "string", "enum": ["NOT_FACEHAIR", "Eyebrows", "Beard_Mustache", "Beard_Goatee", "Beard_Sideburns", "Beard_SoulPatch", "Beard_FullBeard", "Beard_Accessory"]}}, ["hair", "confirm"]))

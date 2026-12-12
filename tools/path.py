@@ -1,4 +1,3 @@
-import math
 
 import RLPy
 
@@ -61,6 +60,8 @@ def follow_path(args):
 def release_path(args):
     obj = find_by_name(args["name"])
     frame = int(args.get("frame", RLPy.RGlobal.GetFps().GetFrameIndex(RLPy.RGlobal.GetTime())))
+    if obj.GetPath(frame_time(frame)) is None:
+        raise ValueError("%s is not following a path at frame %d" % (obj.GetName(), frame))
     if args.get("keep_current_transform"):
         result = obj.ReleasePathWithCurrentTransform(frame_time(frame))
     else:
@@ -85,14 +86,7 @@ def set_path_offset(args):
     frame = int(args.get("frame", RLPy.RGlobal.GetFps().GetFrameIndex(RLPy.RGlobal.GetTime())))
     value = args.get("position", {})
     rotation = args.get("rotation_degrees", {})
-    matrix = RLPy.RMatrix3().FromEulerAngle(
-        RLPy.EEulerOrder_XYZ,
-        math.radians(rotation.get("x", 0)),
-        math.radians(rotation.get("y", 0)),
-        math.radians(rotation.get("z", 0)),
-    )
-    quaternion = RLPy.RQuaternion()
-    quaternion.FromRotationMatrix(matrix)
+    quaternion = euler_to_quat(rotation)
     transform = RLPy.RTransform(
         RLPy.RVector3(1, 1, 1),
         quaternion,
@@ -274,6 +268,10 @@ def evaluate_path(args):
             result.update(transform_dict(value))
         elif hasattr(value, "x"):
             result["point"] = vec(value)
+    sample = result.get("position") or result.get("point")
+    if position > 0 and path.GetLength() > 0 and sample is not None and not any(sample.values()):
+        # the 2026-12-12 smoke run got an all-zero sample at 0, 0.5 and 1 on a 3-point path
+        raise RuntimeError("RIPath.Evaluate returned an unfilled (0,0,0) sample; this build does not return the value to Python. Use get_path_points")
     return result
 
 

@@ -11,6 +11,15 @@ def frame_time(frame=None):
     return RLPy.RGlobal.GetFps().IndexedFrameTime(int(frame))
 
 
+def ms_time(ms):
+    """RTime from milliseconds (RTime() takes no argument and its unit is a tick, not a ms)."""
+    return RLPy.RTick.FromMilliSecond(float(ms))
+
+
+def time_ms(time):
+    return int(round(RLPy.RTick.ToMilliSecond(time.ToInt())))
+
+
 def current_frame():
     return RLPy.RGlobal.GetFps().GetFrameIndex(current_time())
 

@@ -1,8 +1,7 @@
-import math
-
 import RLPy
 from tools.common import frame_time
 from tools.objects import find_by_name
+from tools.scene_util import euler_to_quat
 
 
 def get_transform(args):
@@ -44,14 +43,7 @@ def set_transform(args):
         scale = RLPy.RVector3(value.get("x", scale.x), value.get("y", scale.y), value.get("z", scale.z))
     if "rotation_degrees" in args:
         value = args["rotation_degrees"]
-        matrix = RLPy.RMatrix3().FromEulerAngle(
-            RLPy.EEulerOrder_XYZ,
-            math.radians(value.get("x", 0)),
-            math.radians(value.get("y", 0)),
-            math.radians(value.get("z", 0)),
-        )
-        rotation = RLPy.RQuaternion()
-        rotation.FromRotationMatrix(matrix)
+        rotation = euler_to_quat(value)
     obj.GetControl("Transform").SetValue(frame_time(args.get("frame")), RLPy.RTransform(scale, rotation, pos))
     return get_transform({"name": obj.GetName()})
 

@@ -7,6 +7,8 @@ _STATES = {"preview": "EMocapState_Preview", "record": "EMocapState_Record", "pr
 _TYPES = {"body": "EDeviceType_Body", "hand": "EDeviceType_Hand", "facial": "EDeviceType_Facial", "all": "EDeviceType_All"}
 _START_CONFIRM = "start mocap"
 _REMOVE_CONFIRM = "remove mocap devices"
+# AddXxxDevice hands back the only owning reference; dropping it freed the device, so later lookups said "not found"
+_DEVICES = {}
 
 
 def _manager():
@@ -17,7 +19,7 @@ def _manager():
 
 
 def _device(device_id):
-    device = _manager().GetDevice(device_id)
+    device = _manager().GetDevice(device_id) or _DEVICES.get(device_id)
     if device is None:
         raise ValueError("Mocap device not found: %s" % device_id)
     return device
@@ -69,6 +71,7 @@ def mocap_add_device(args):
     device = adder(args["device_id"])
     if device is None:
         raise RuntimeError("iClone could not add the mocap device")
+    _DEVICES[args["device_id"]] = device
     return {"device_id": args["device_id"], "type": kind}
 
 
@@ -80,8 +83,10 @@ def mocap_remove_device(args):
     if args.get("device_id"):
         _device(args["device_id"])
         require_success(manager.RemoveDevice(args["device_id"]), "iClone could not remove the device")
+        _DEVICES.pop(args["device_id"], None)
     else:
         require_success(manager.RemoveAllDevices(), "iClone could not remove the devices")
+        _DEVICES.clear()
     return {"removed": args.get("device_id") or "all"}
 
 
@@ -121,8 +126,10 @@ def mocap_start(args):
 
 
 def mocap_stop(_args):
-    """Stop the running mocap session."""
-    require_success(_manager().Stop(), "iClone could not stop mocap")
+    """Stop the running mocap session (nothing to do when none runs)."""
+    manager = _manager()
+    if manager.IsRunning():
+        require_success(manager.Stop(), "iClone could not stop mocap")
     return {"running": False}
 
 

@@ -17,12 +17,13 @@ def to_vec3(value, default=(0.0, 0.0, 0.0)):
 
 def euler_to_quat(degrees):
     degrees = degrees or {}
-    matrix = RLPy.RMatrix3().FromEulerAngle(
+    # FromEulerAngle returns the CMatrix<3,float> base type; FromRotationMatrix only accepts an RMatrix3 built from it
+    matrix = RLPy.RMatrix3(RLPy.RMatrix3.FromEulerAngle(
         RLPy.EEulerOrder_XYZ,
         math.radians(degrees.get("x", 0)),
         math.radians(degrees.get("y", 0)),
         math.radians(degrees.get("z", 0)),
-    )
+    ))
     quaternion = RLPy.RQuaternion()
     quaternion.FromRotationMatrix(matrix)
     return quaternion
@@ -55,6 +56,13 @@ def ok(result, message):
     status = result[0] if isinstance(result, (list, tuple)) else result
     if status != RLPy.RStatus.Success:
         raise RuntimeError(message)
+
+
+def pair(result):
+    """(status, value) of a std::pair result: the real build returns a tuple, the RLPy.py wrapper class has first/second."""
+    if hasattr(result, "first"):
+        return result.first, result.second
+    return result[0], result[1]
 
 
 def out_values(result, message):

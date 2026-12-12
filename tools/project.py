@@ -194,7 +194,17 @@ def export_glb(args):
     setting = RLPy.RExportGlbSetting()
     if "mesh_motion_mode" in args:
         setting.SetMeshMotionMode(enum_value("EExportMeshMotionMode", args["mesh_motion_mode"]))
-    return _export_with_setting(args, setting, "export GLB")
+    result = _export_with_setting(args, setting, "export GLB")
+    # the 2026-12-12 smoke run found ExportFbxFile writing "<path>.fbx" (a binary FBX) and ignoring the GLB setting
+    for written in (result["path"], result["path"] + ".fbx"):
+        if os.path.isfile(written):
+            with open(written, "rb") as stream:
+                magic = stream.read(4)
+            if magic != b"glTF":
+                raise RuntimeError("iClone wrote %s, which is not a GLB (it is %s): this build ignores the GLB setting. Use export_fbx instead" % (written, "an FBX" if b"Kayd" in magic else "another format"))
+            result["path"] = written
+            return result
+    raise RuntimeError("iClone reported success but no file was found at %s" % result["path"])
 
 
 def check_export_license(args):
@@ -217,8 +227,13 @@ def load_object(args):
     method = getattr(RLPy.RFileIO, "LoadObject", None)
     if method is None:
         raise RuntimeError("LoadObject is not exposed by this iClone 8 build")
+    is_light_set = path.lower().endswith(".ilight")
+    if is_light_set and args.get("confirm") != "REPLACE_ALL_LIGHTS":
+        raise ValueError("Loading an .iLight file replaces every light in the scene; set confirm to REPLACE_ALL_LIGHTS")
     obj = method(path, bool(args.get("record_step", True)))
     if obj is None:
+        if is_light_set:  # it loaded in the smoke run although nothing is returned
+            return {"status": "ok", "path": path, "note": "iClone returns no object for a light set; use list_lights", "experimental": True}
         raise RuntimeError("iClone did not return the loaded object")
     return {"status": "ok", "name": obj.GetName(), "type": obj.GetType().ToString() if hasattr(obj.GetType(), "ToString") else str(obj.GetType()), "path": path, "experimental": True}
 
@@ -302,9 +317,9 @@ def register(registry):
     add("export_fbx", export_fbx, "Export one object to FBX with the full RExportFbxSetting options (flags, textures, motion, bake, Unreal bone structure).", _obj_schema(_FBX_PROPS(), ["path"]))
     glb = _FBX_PROPS()
     glb["mesh_motion_mode"] = {"type": "string", "enum": enum_names("EExportMeshMotionMode")}
-    add("export_glb", export_glb, "Export one object to GLB (RExportGlbSetting through RFileIO.ExportFbxFile); takes the FBX options plus mesh_motion_mode.", _obj_schema(glb, ["path"]))
+    add("export_glb", export_glb, "Export one object to GLB (RExportGlbSetting through RFileIO.ExportFbxFile); takes the FBX options plus mesh_motion_mode. Experimental: the 2026-12-12 smoke run got an FBX named .glb.fbx, so the tool fails when the file is not a real GLB (use export_fbx then).", _obj_schema(glb, ["path"]))
     add("check_export_license", check_export_license, "Tell whether FBX/GLB export is licensed for an object.", _obj_schema({"name": {"type": "string"}}, ["name"]))
     add("export_obj", export_obj, "Export an object to OBJ with EExport3DFileOption flags (documented mainly for Character Creator).", _obj_schema({"name": _NAME, "path": {"type": "string"}, "confirm": CONFIRM_PROP, "options": _STR_LIST("EExport3DFileOption", "EExport3DFileOption flags."), "pose_path": {"type": "string"}}, ["path"]))
-    add("load_object", load_object, "Load an iClone object file and return the created object (experimental).", _obj_schema({"path": {"type": "string"}, "record_step": {"type": "boolean"}}, ["path"]))
+    add("load_object", load_object, "Load an iClone object file (.iProp, .ccAvatar...) and return the created object (experimental). An .iLight file replaces every scene light and needs confirm REPLACE_ALL_LIGHTS.", _obj_schema({"path": {"type": "string"}, "record_step": {"type": "boolean"}, "confirm": {"type": "string", "description": "REPLACE_ALL_LIGHTS, only for .iLight files."}}, ["path"]))
     add("load_alembic", load_alembic, "Load an Alembic animation onto the selected object (experimental).", _obj_schema({"path": {"type": "string"}, "up_axis": {"type": "string", "enum": ["ECoordinateAxis_X", "ECoordinateAxis_NegativeX", "ECoordinateAxis_Y", "ECoordinateAxis_NegativeY", "ECoordinateAxis_Z", "ECoordinateAxis_NegativeZ"]}}, ["path"]))
     add("save_thumbnail", save_thumbnail, "Extract the thumbnail of an iClone file to an image.", _obj_schema({"source": {"type": "string"}, "destination": {"type": "string"}, "confirm": CONFIRM_PROP}, ["source", "destination"]))

@@ -1,6 +1,7 @@
 import RLPy
 
 from tools.objects import find_by_name
+from tools.scene_util import euler_to_quat
 from tools.common import current_time, frame_time, require_success
 
 
@@ -108,11 +109,7 @@ def set_camera_transform(args):
         value = args["position"]
         position = RLPy.RVector3(value.get("x", position.x), value.get("y", position.y), value.get("z", position.z))
     if "rotation_degrees" in args:
-        import math
-        value = args["rotation_degrees"]
-        matrix = RLPy.RMatrix3().FromEulerAngle(RLPy.EEulerOrder_XYZ, math.radians(value.get("x", 0)), math.radians(value.get("y", 0)), math.radians(value.get("z", 0)))
-        rotation = RLPy.RQuaternion()
-        rotation.FromRotationMatrix(matrix)
+        rotation = euler_to_quat(args["rotation_degrees"])
     result = control.SetValue(RLPy.RGlobal.GetTime(), RLPy.RTransform(scale, rotation, position))
     camera.Update()
     if result != RLPy.RStatus.Success:

@@ -113,6 +113,8 @@ def load_clothes_from_fbx(args):
 
 
 def convert_fbx_to_rlmotion(args):
+    if args.get("confirm") != "OPENS_IMPORT_DIALOG":
+        raise ValueError("convert_fbx_to_rlmotion opens the modal FBX Import Settings dialog in iClone, which blocks the plugin until the user closes it: set confirm to OPENS_IMPORT_DIALOG")
     path = args["path"]
     folder = args["output_folder"]
     if not os.path.isfile(path):
@@ -170,6 +172,6 @@ def register(registry):
         "save_timecode": B, "timecode_start_time": {"type": "number"}, "timecode_fps": {"type": "number"}}, ["name", "path", "save_type"])
     add("load_fbx", load_fbx, "Import an FBX file as a character, humanoid, creature or prop.", {"path": S, "import_as": {"type": "string", "enum": enum_names("EImportFbxOption")}, "fbxkey_path": S, "nude_template_path": S, "record_step": B}, ["path"])
     add("load_clothes_from_fbx", load_clothes_from_fbx, "Load clothes from an FBX onto an avatar; reports the meshes that failed.", {"name": NAME, "path": S}, ["name", "path"])
-    add("convert_fbx_to_rlmotion", convert_fbx_to_rlmotion, "Convert a motion FBX to an iMotion file in a folder.", {"path": S, "output_folder": S, "tpose_path": S, "thumbnail_path": S, "thumbnail_seconds": {"type": "number"}}, ["path", "output_folder"])
+    add("convert_fbx_to_rlmotion", convert_fbx_to_rlmotion, "Convert a motion FBX to an iMotion file in a folder. Opens iClone's modal FBX Import Settings dialog (the smoke run left it open on a prop FBX), so it needs confirm OPENS_IMPORT_DIALOG and a character-motion FBX.", {"confirm": {"type": "string", "enum": ["OPENS_IMPORT_DIALOG"]}, "path": S, "output_folder": S, "tpose_path": S, "thumbnail_path": S, "thumbnail_seconds": {"type": "number"}}, ["path", "output_folder", "confirm"])
     add("load_facial_profile", load_facial_profile, "Load a facial profile file onto an avatar.", {"name": NAME, "path": S, "record_step": B, "keep_eye_blink_jaw_open": B}, ["name", "path"])
     add("get_file_tags", get_file_tags, "Read the user or developer tags in an iClone content file header.", {"path": S, "tag_type": {"type": "string", "enum": enum_names("ETagType")}}, ["path"])

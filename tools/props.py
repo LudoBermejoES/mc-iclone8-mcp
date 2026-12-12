@@ -1,8 +1,10 @@
 """Props, motion-director props, accessories and unit objects (buildings with walls)."""
+import math
+
 import RLPy
 from tools.objects import find_by_name
 from tools.common import rl_string, require_success
-from tools.scene_util import check_file, euler_to_quat, quat_to_euler, require_confirm, time_arg, vec
+from tools.scene_util import check_file, require_confirm, time_arg, vec
 
 _HAIR = {n[len("EHairType_"):].lower(): getattr(RLPy, n) for n in dir(RLPy) if n.startswith("EHairType_") and n != "EHairType_UNKNOWN"}
 _FACE_HAIR = {n[len("EFaceHairType_"):].lower(): getattr(RLPy, n) for n in dir(RLPy)
@@ -60,13 +62,14 @@ def set_prop(args):
         require_success(obj.SetDummy(bool(args["dummy"])), "iClone could not change the dummy flag")
         done.append("dummy")
     if "pivot_position" in args or "pivot_rotation_degrees" in args:
-        position, orientation = RLPy.RVector3(), RLPy.RQuaternion()
+        position, orientation = RLPy.RVector3(), RLPy.RVector3()  # the pivot orientation is an Euler vector (radians), not a quaternion
         require_success(obj.GetPivot(position, orientation), "iClone could not read the pivot")
         if "pivot_position" in args:
             value = args["pivot_position"]
             position = RLPy.RVector3(value.get("x", position.x), value.get("y", position.y), value.get("z", position.z))
         if "pivot_rotation_degrees" in args:
-            orientation = euler_to_quat(args["pivot_rotation_degrees"])
+            value = args["pivot_rotation_degrees"]
+            orientation = RLPy.RVector3(*(math.radians(float(value.get(axis, 0))) for axis in "xyz"))
         require_success(obj.SetPivot(position, orientation), "iClone could not set the pivot")
         done.append("pivot")
     return {"status": "ok", "name": obj.GetName(), "applied": done}
@@ -75,10 +78,10 @@ def set_prop(args):
 def make_sub_prop(args):
     """Split the selected/active meshes of a prop into a sub-prop."""
     obj = _need(find_by_name(args["name"]), "MakeSubProp", "a prop")
-    result = obj.MakeSubProp(bool(args.get("show_progress", False)))
-    if result is None:
-        raise RuntimeError("iClone could not make a sub-prop")
-    return {"status": "ok", "name": result.GetName() if hasattr(result, "GetName") else str(result)}
+    before = {p.GetID() for p in RLPy.RScene.FindObjects(RLPy.EObjectType_Prop)}
+    require_success(obj.MakeSubProp(bool(args.get("show_progress", False))), "iClone could not make a sub-prop")  # returns only an RStatus
+    created = [p.GetName() for p in RLPy.RScene.FindObjects(RLPy.EObjectType_Prop) if p.GetID() not in before]
+    return {"status": "ok", "name": obj.GetName(), "new_props": created}
 
 
 def replace_prop_mesh(args):

@@ -143,7 +143,8 @@ def set_material_value(args):
     if method_name is None:
         raise ValueError("Unsupported property. Use one of: %s" % ", ".join(sorted(_MATERIAL_VALUE_METHODS)))
     value = float(args["value"])
-    value = require_unit_interval(value, "Material value")
+    if value < 0.0 or value > 100.0:  # iClone stores these as percentages (opacity 100 = opaque), not 0-1
+        raise ValueError("Material value must be between 0 and 100")
     obj, component, index, mesh_name, material_name = _material_target(args)
     method = getattr(component, method_name, None)
     if method is None:
@@ -243,7 +244,10 @@ def _channel(args, key="channel"):
 
 
 def _floats(values):
-    return [float(v) for v in values]
+    vector = RLPy.FloatVector()
+    for v in values:
+        vector.push_back(float(v))
+    return vector
 
 
 def get_material_details(args):
@@ -335,10 +339,12 @@ def set_material_options(args):
             settings.fAlphaThreshold = float(args["alpha_threshold"])
         if "shadow_threshold" in args:
             settings.fShadowThreshold = float(args["shadow_threshold"])
-        if "srgb_on_channels" in args:
-            settings.kSRbgOnChannels = [_channel({"channel": c})[1] for c in args["srgb_on_channels"]]
-        if "srgb_off_channels" in args:
-            settings.kSRbgOffChannels = [_channel({"channel": c})[1] for c in args["srgb_off_channels"]]
+        for key, field in (("srgb_on_channels", "kSRbgOnChannels"), ("srgb_off_channels", "kSRbgOffChannels")):
+            if key in args:
+                channels = RLPy.EMaterialTextureChannelVector()  # SWIG wants its own vector type, not a Python list
+                for c in args[key]:
+                    channels.push_back(_channel({"channel": c})[1])
+                setattr(settings, field, channels)
         require_success(component.SetMaterialSettings(settings, mesh_name, material_name), "iClone could not apply material settings")
         done.append("material_settings")
     if "new_name" in args:  # last: later calls would need the new name
@@ -522,7 +528,7 @@ def register(registry):
     registry["get_material_details"] = _tool(get_material_details, "Read one material's shader, two-sided/unique flags, reflection and refraction, texture weights, shader parameter and texture names, tessellation attributes, available shaders and which channels hold an image.", {"shader_parameter": {"type": "string", "description": "Optional shader parameter name whose value to read"}})
     registry["set_material_color"] = _tool(set_material_color, "Apply an RGB diffuse color (values 0 to 1) at the current time. By default it fades out the diffuse texture so the color is visible.", {"color": _RGB, "override_diffuse_texture": {"type": "boolean", "description": "Hide the diffuse texture (default true)"}}, ("name", "color"))
     registry["set_material_texture"] = _tool(set_material_texture, "Load a local image into a material texture channel.", {"channel": _CH, "texture_path": {"type": "string"}}, ("name", "texture_path"))
-    registry["set_material_value"] = _tool(set_material_value, "Set an animatable scalar material value (0 to 1) at the current time: opacity, glossiness, self_illumination, specular (weight), reflection or refraction.", {"property": {"type": "string", "enum": sorted(_MATERIAL_VALUE_METHODS)}, "value": {"type": "number", "minimum": 0, "maximum": 1}}, ("name", "property", "value"))
+    registry["set_material_value"] = _tool(set_material_value, "Set an animatable scalar material value at the current time, in iClone's own 0 to 100 percent scale as get_materials returns it (opacity 100 = fully opaque): opacity, glossiness, self_illumination, specular (weight), reflection or refraction.", {"property": {"type": "string", "enum": sorted(_MATERIAL_VALUE_METHODS)}, "value": {"type": "number", "minimum": 0, "maximum": 100}}, ("name", "property", "value"))
     registry["set_material_color_channel"] = _tool(set_material_color_channel, "Set an ambient, diffuse or specular color at the current time.", {"channel": {"type": "string", "enum": ["ambient", "diffuse", "specular"]}, "color": _RGB}, ("name", "channel", "color"))
     registry["set_texture_weight"] = _tool(set_texture_weight, "Set the weight of a material texture channel (0 to 1) at the current time.", {"channel": _CH, "weight": {"type": "number", "minimum": 0, "maximum": 1}}, ("name", "weight"))
     registry["set_uv_data"] = _tool(set_uv_data, "Key the UV offset, tiling and rotation of a texture channel at the current time.", {"channel": _CH, "offset": {"type": "object", "properties": {"x": {"type": "number"}, "y": {"type": "number"}}}, "tile": {"type": "object", "properties": {"x": {"type": "number"}, "y": {"type": "number"}}}, "rotate_degrees": {"type": "number"}})

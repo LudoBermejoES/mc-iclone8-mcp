@@ -2,7 +2,7 @@
 import RLPy
 from tools.objects import find_by_name
 from tools.common import rl_string, require_success
-from tools.scene_util import check_file, check_parent_dir, require_confirm, vec
+from tools.scene_util import check_file, check_parent_dir, pair, require_confirm, vec
 
 
 def _enum_map(prefix):
@@ -46,7 +46,7 @@ def get_mesh_info(args):
         result.append({
             "name": mesh.GetName(), "id": mesh.GetID(),
             "vertices": mesh.GetVerticesCount(), "faces": mesh.GetFacesCount(),
-            "std_materials": [rl_string(m) for m in mesh.GetStdMaterials()],
+            "std_materials": [m.GetName() for m in mesh.GetStdMaterials()],
             "selected_faces": len(mesh.GetSelectedFaceIndices()), "selected_vertices": len(mesh.GetSelectedVertexIndices()),
         })
     return {"object": obj.GetName(), "meshes": result}
@@ -118,7 +118,7 @@ def mesh_operation(args):
                         "iClone could not replace the mesh")
     else:
         raise ValueError("Unsupported operation: %s" % op)
-    return {"status": "ok", "operation": op, "mesh": args.get("mesh_name")}
+    return {"status": "ok", "operation": op, "mesh": mesh.GetName() if op != "delete_mesh" else args.get("mesh_name")}
 
 
 def mesh_subdivision(args):
@@ -146,8 +146,9 @@ def mesh_analyze(args):
         result = RLPy.RMeshTool.InspectObjUv(path)
     else:
         raise ValueError("operation must be mesh_info or uv_info")
-    require_success(result.first, "iClone could not analyse the OBJ")
-    return {"path": path, "operation": args["operation"], "info": _fields(result.second)}
+    status, info = pair(result)
+    require_success(status, "iClone could not analyse the OBJ")
+    return {"path": path, "operation": args["operation"], "info": _fields(info)}
 
 
 def mesh_repair(args):
@@ -230,11 +231,12 @@ def mesh_bake(args):
     option = _bake_option(args)
     if op == "precheck":
         result = RLPy.RMeshTool.PrecheckBakeTexture(source, destination, option)
-        require_success(result.first, "iClone could not precheck the bake")
+        status, check = pair(result)
+        require_success(status, "iClone could not precheck the bake")
         decisions = _enum_map("EBakeTexturePrecheckDecision_")
-        decision = next((k for k, v in decisions.items() if v == result.second.eDecision), rl_string(result.second.eDecision))
-        return {"decision": decision, "has_source_normal": result.second.bHasSourceNormal, "has_source_bump": result.second.bHasSourceBump,
-                "warnings": result.second.uWarnings}
+        decision = next((k for k, v in decisions.items() if v == check.eDecision), rl_string(check.eDecision))
+        return {"decision": decision, "has_source_normal": check.bHasSourceNormal, "has_source_bump": check.bHasSourceBump,
+                "warnings": check.uWarnings}
     require_confirm(args, "BAKE_TEXTURE")
     if op == "bake":
         require_success(RLPy.RMeshTool.BakeTexture(source, destination, option), "iClone could not bake the texture")
@@ -267,6 +269,8 @@ def mesh_preview(args):
             option.kVisualStyle = style
         status = tool.CreateTransientMeshPreview(preview, find_by_name(args["name"]), option)
     elif op == "update":
+        if "offset" not in args:
+            raise ValueError("offset is required for update")
         status = tool.UpdateTransientMeshPreview(preview, float(args["offset"]))
     elif op == "set_visible":
         status = tool.SetTransientMeshPreviewVisible(preview, bool(args["visible"]))

@@ -55,6 +55,12 @@ def save_ibl_image(args):
     if not os.path.isdir(os.path.dirname(path)):
         raise ValueError("Output folder not found: %s" % os.path.dirname(path))
     require_success(_visual().SaveIBLImage(path), "iClone could not save the IBL image")
+    # iClone swaps the extension for .rlPreviewImage (PNG data); move it to the requested path
+    written = os.path.splitext(path)[0] + ".rlPreviewImage"
+    if not os.path.isfile(path) and os.path.isfile(written):
+        os.replace(written, path)
+    if not os.path.isfile(path):
+        raise RuntimeError("iClone reported success but wrote no file at %s" % path)
     return {"status": "ok", "file_path": path}
 
 

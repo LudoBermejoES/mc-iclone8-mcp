@@ -84,8 +84,19 @@ def save_light_file(args):
     return {"status": "ok", "name": light.GetName()}
 
 
+_SETTERS = {"range": "SetRange", "shadow_strength": "SetDarkenShadowStrength", "inverse_square": "SetInverseSquare", "cast_shadow": "SetCastShadow",
+            "rectangle_shape": "SetRectangleShape", "tube_shape": "SetTubeShape", "transmission": "SetTransmission", "tube_length": "SetTubeLength",
+            "tube_radius": "SetTubeRadius", "tube_soft_radius": "SetTubeSoftRadius", "rect_width": "SetRectWidthHeight", "rect_height": "SetRectWidthHeight",
+            "spot_angle": "SetSpotLightBeam", "spot_falloff": "SetSpotLightBeam", "spot_attenuation": "SetSpotLightBeam", "ies_path": "LoadIes",
+            "rect_texture_path": "LoadRectTexture", "clear_rect_texture": "ClearRectTexture"}
+
+
 def set_light(args):
     light = _find(args.get("name"))
+    # check every requested setting exists on this light type before applying any (no partial writes)
+    unsupported = [key for key in args if key in _SETTERS and not hasattr(light, _SETTERS[key])]
+    if unsupported:
+        raise ValueError("%s (%s) does not support: %s" % (light.GetName(), rl_string(light.GetType()), ", ".join(unsupported)))
     time = current_time()
     if "active" in args:
         try:

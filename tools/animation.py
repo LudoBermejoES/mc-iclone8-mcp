@@ -2,7 +2,7 @@
 import math
 
 import RLPy
-from tools.common import frame_time, require_success, rl_string
+from tools.common import frame_time, ms_time, require_success, rl_string, time_ms
 from tools.objects import find_by_name
 
 CLIP_TRACKS = ("skeleton", "face", "viseme")
@@ -15,16 +15,15 @@ TRANSITIONS = {
 
 
 def _t(time):
-    return {"ms": time.ToInt(), "frame": RLPy.RGlobal.GetFps().GetFrameIndex(time)}
-
-
-def _ms(value):
-    return RLPy.RTime(int(value))
+    return {"ms": time_ms(time), "frame": RLPy.RGlobal.GetFps().GetFrameIndex(time)}
 
 
 def _first(result):
     """SWIG returns (status, value) for output arguments; keep the value."""
-    return result[1] if isinstance(result, tuple) else result
+    if isinstance(result, (list, tuple)):
+        require_success(result[0], "iClone could not read the value")
+        return result[1]
+    return result
 
 
 def _transition(name):
@@ -65,7 +64,7 @@ def get_clip_details(args):
     return {
         "object": obj.GetName(), "track": args.get("track", "skeleton"), "clip_index": index,
         "type": rl_string(clip.GetType()),
-        "start": _t(clip.GetStartOffset()), "length": _t(clip.GetLength()),
+        "start": _t(clip.GetStartOffset()), "scene_start": _t(clip.ClipTimeToSceneTime(RLPy.RTime())), "length": _t(clip.GetLength()),
         "clip_length": _t(clip.GetClipLength()), "last_key_time": _t(clip.GetLastKeyTime()),
         "speed": clip.GetSpeed(), "loop_count": clip.GetLoopCount(),
         "transition_range": _t(clip.GetTransitionRange()),
@@ -81,10 +80,10 @@ def set_clip_properties(args):
     obj, clip, index = _clip(args)
     changed = []
     if "length_ms" in args:
-        require_success(clip.SetLength(_ms(args["length_ms"])), "iClone could not set the clip length")
+        require_success(clip.SetLength(ms_time(args["length_ms"])), "iClone could not set the clip length")
         changed.append("length_ms")
     if "transition_range_ms" in args:
-        require_success(clip.SetTransitionRange(_ms(args["transition_range_ms"])), "iClone could not set the transition range")
+        require_success(clip.SetTransitionRange(ms_time(args["transition_range_ms"])), "iClone could not set the transition range")
         changed.append("transition_range_ms")
     for field, fade_in in (("fade_in", True), ("fade_out", False)):
         if field in args:

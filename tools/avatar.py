@@ -148,7 +148,7 @@ def set_clip_loop_count(args):
     if not current or current <= 0:
         raise RuntimeError("Clip reports no loop count; cannot derive one cycle length")
     cycle = clip.GetLength().ToInt() / float(current)
-    require_success(clip.SetLength(RLPy.RTime(int(round(cycle * loop_count)))), "iClone could not set clip length")
+    require_success(clip.SetLength(RLPy.RTime.FromValue(int(round(cycle * loop_count)))), "iClone could not set clip length")
     return {"status": "ok", "avatar": avatar.GetName(), "clip_index": index, "loop_count": clip.GetLoopCount()}
 
 

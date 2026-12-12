@@ -67,14 +67,60 @@ action in this request; never to get past an error.
 
 ## Untested operations
 
-Most tools were written from the API reference and checked offline against the
-installed `RLPy.py`, not in a running iClone. Until a smoke run marks them verified,
-treat as risky: anything that reads values through SWIG out-parameters (path
-`evaluate_path`/`get_path_points`, `get_control_value`, `get_look_at_keys`,
-`get_expression_bone_rotation`), `generate_building` with a style, `export_glb`
-(uses `ExportFbxFile` with a GLB setting), and `set_clip_loop_count` (emulated through
-the clip length). After a call, read the state back; if a tool raises, report the
-exact error and stop the dependent steps.
+Status after the first live smoke run (2026-12-12, 268 tools, iClone 8.77): 153 tools
+answered correctly, 57 failed, 58 were not run (iClone crashed in `generate_building`, or
+the call was unsafe or had no target). The fixes for the failures were written offline
+against `RLPy.py` and are **not yet re-run**: read the state back after each call.
+
+Dangerous, keep behind the user's yes:
+
+- `generate_building` crashed iClone (access violation) when called without a style. It
+  now refuses unless `confirm="EXPERIMENTAL_MAY_CRASH_ICLONE"` and a complete style
+  (name, unit sizes, wall files that exist). Save the project first; it is still unverified.
+- `convert_hair` and `convert_fbx_to_rlmotion` can open a modal dialog (missing AutoSkin
+  `.rlHair` content; FBX Import Settings) that blocks the plugin until the user closes it.
+  They need `confirm` (`MAY_OPEN_DIALOG`, `OPENS_IMPORT_DIALOG`).
+- `load_object` on an `.iLight` file replaces every light in the scene (confirm
+  `REPLACE_ALL_LIGHTS`). `set_object_parent` without `parent_name` used to move the object
+  under the scene root, where name search no longer found it; it now needs `unparent=true`.
+- Never run from the smoke: `convert_avatar`, `replace_avatar_mesh`, `characterize_avatar`,
+  `bake_*`, `text_to_speech`, `mocap_start`, `omniverse_*`, `render_*`, `save_project`,
+  `load_project`, `clear_scene_animations`, `replace_prop_mesh`: still unverified.
+
+Verified by the smoke run (answers matched the scene): the read tools, primitives,
+transforms and keys, `set_timeline` (frame/seconds/ms), materials colour/texture/UV,
+`mesh_operation` (delete_faces), `mesh_preview` (create/style/visible/destroy), path
+create/set/remove, `edit_body_clips` break/merge/mirror, shader and two-sided options,
+`merge_material_uv`, `read_material_image`, `physics_weight_map` save.
+
+Fixed offline, to re-run: `RTime` values (`ms_time`, `time_ms`: RTime() takes no argument and its
+unit is a tick, so every `*_ms` field is converted through `RTick`), SWIG `std::pair`/list
+out-values (`mesh_analyze`, `mesh_bake` precheck, `get_morph_weight`), `GetPivot` out
+vectors (`get_object_info`, `set_prop`; the pivot orientation is an Euler vector, read as
+radians: unverified), `RQuaternion.FromRotationMatrix` (`set_transform`, `set_path_offset`,
+`set_camera_transform`), `get_viseme_keys`, `list_objects` default type, `get_scene_tree` on
+an object, `make_sub_prop` (now lists `new_props`), `export_glb` (fails when the file is not a
+real GLB), `save_ibl_image` (moves the `.rlPreviewImage` to the requested path), material
+values (0 to 100, iClone's own scale), `set_material_options` sRGB vectors, `list_content_*`
+(template-relative `$/` folders), `timecode` (own HH:MM:SS:FF parser), `set_light` (checks
+every setting before applying any), `mesh_preview` update, `mocap_add_device` (the device
+reference is kept alive), `edit_body_clips` add (AddClip returns a clip, not a status).
+
+Still unfixed or unverified, cause unknown:
+
+- `evaluate_path` returned (0,0,0) at every position; it now raises when the sample is all zero.
+  `edit_path_points` insert_at 0.5, `release_path` (now checks the object follows a path),
+  `set_physics` activate=false, `copy_material` between objects, `set_std_material_srgb`
+  (maybe refused after the diffuse texture was removed), `mesh_selection` setting faces,
+  `save_facial_profile`, `export_gozmesh`, `change_talking_style` (preset name),
+  `save_light_file` (IES on a light without one), `set_floor_contact` (experimental API:
+  applied but read back unchanged), `clone_object` on the Preview Camera,
+  `control_motion_director` start (needs a ready Motion Director scene), `set_texture_weight`
+  (scale 0-1 or 0-100 not checked), `get_material_image_color` (read back zeros).
+- Camera and particle write tools had no target in the smoke scene.
+
+After a call, read the state back; if a tool raises, report the exact error and stop the
+dependent steps.
 
 ## Reliable workflows
 

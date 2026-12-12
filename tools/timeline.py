@@ -17,6 +17,18 @@ def _fps_value(fps):
     return fps.ToFloat()
 
 
+def _timecode_time(text, fps):
+    """HH:MM:SS:FF (non-drop) to an RTime; RFps.FromTimecodeFormattedString returned frame 0 for every input in the 2026-12-12 smoke run."""
+    parts = str(text).replace(";", ":").split(":")
+    if len(parts) != 4 or not all(p.strip().isdigit() for p in parts):
+        raise ValueError("timecode must look like HH:MM:SS:FF, got %r" % text)
+    hours, minutes, seconds, frames = (int(p) for p in parts)
+    nominal = int(round(fps.ToFloat()))
+    if frames >= nominal:
+        raise ValueError("frame part %d must be below the frame rate %d" % (frames, nominal))
+    return _time((hours * 3600 + minutes * 60 + seconds) * nominal + frames, fps)
+
+
 def get_timeline(_args):
     fps = RLPy.RGlobal.GetFps()
     current, start, end = RLPy.RGlobal.GetTime(), RLPy.RGlobal.GetStartTime(), RLPy.RGlobal.GetEndTime()
@@ -43,7 +55,7 @@ def set_timeline(args):
     elif "seconds" in args:
         target = fps.FrameTimeFromSecond(float(args["seconds"]))
     elif "timecode" in args:
-        target = fps.FromTimecodeFormattedString(args["timecode"])
+        target = _timecode_time(args["timecode"], fps)
     else:
         raise ValueError("frame, seconds, milliseconds or timecode is required")
     require_success(RLPy.RGlobal.SetTime(target), "iClone could not change timeline position")
@@ -67,7 +79,7 @@ def convert_time(args):
     elif "seconds" in args:
         time = fps.FrameTimeFromSecond(float(args["seconds"]))
     elif "timecode" in args:
-        time = fps.FromTimecodeFormattedString(args["timecode"])
+        time = _timecode_time(args["timecode"], fps)
     else:
         raise ValueError("frame, seconds or timecode is required")
     return {"fps": _fps_value(fps), "frame": _frame(time, fps), "seconds": fps.SecondFromFrameTime(time), "timecode": fps.ToTimecodeFormattedString(time)}

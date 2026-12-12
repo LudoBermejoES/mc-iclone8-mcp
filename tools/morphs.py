@@ -3,6 +3,7 @@ import os
 import RLPy
 
 from tools.objects import find_by_name
+from tools.scene_util import ok
 
 
 def _target(args):
@@ -33,7 +34,10 @@ def list_morphs(args):
 def get_morph_weight(args):
     obj, component = _target(args)
     value = component.GetWeight(args["mesh"], args["morph"], RLPy.RGlobal.GetTime(), 0.0)
-    weight = value[1] if isinstance(value, tuple) else value
+    if not isinstance(value, (list, tuple)):
+        raise RuntimeError("RIMorphComponent.GetWeight returned only a status in this build: the weight cannot be read from Python")
+    ok(value, "iClone could not read the morph weight")
+    weight = value[1]
     return {"object": obj.GetName(), "mesh": args["mesh"], "morph": args["morph"], "weight": weight}
 
 

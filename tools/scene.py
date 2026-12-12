@@ -1,7 +1,9 @@
+import math
+
 import RLPy
 from tools.objects import find_by_name
 from tools.common import rl_string, require_success
-from tools.scene_util import quat_to_euler, require_confirm, time_arg, transform_dict, vec
+from tools.scene_util import require_confirm, time_arg, transform_dict, vec
 
 
 # Types searched with RScene.FindObjects(type).
@@ -27,18 +29,36 @@ def _object_summary(obj):
     return {"id": obj.GetID(), "name": obj.GetName(), "type": rl_string(obj.GetType()), "position": vec(position)}
 
 
+def _find_typed(object_type, parent, name, all_levels):
+    if parent is not None:
+        return RLPy.RScene.FindChildObjects(parent, object_type, all_levels)
+    if name:
+        return RLPy.RScene.FindObjects(object_type, name)
+    return RLPy.RScene.FindObjects(object_type)
+
+
+def _find_any(parent, name, all_levels):
+    """FindObjects(EObjectType_Object) returns nothing, so ask every concrete type and drop duplicates."""
+    seen, found = set(), []
+    for object_type in [t for key, t in _TYPES.items() if key != "object"]:
+        for obj in _find_typed(object_type, parent, name, all_levels):
+            if obj.GetID() not in seen:
+                seen.add(obj.GetID())
+                found.append(obj)
+    return found
+
+
 def list_objects(args):
     object_type = args.get("type", "object").lower()
     if object_type in _GETTERS:
         objects = getattr(RLPy.RScene, _GETTERS[object_type])()
     elif object_type in _TYPES:
-        parent = args.get("parent_name")
-        if parent:
-            objects = RLPy.RScene.FindChildObjects(find_by_name(parent), _TYPES[object_type], bool(args.get("all_levels", True)))
-        elif args.get("name"):
-            objects = RLPy.RScene.FindObjects(_TYPES[object_type], args["name"])
+        parent = find_by_name(args["parent_name"]) if args.get("parent_name") else None
+        all_levels = bool(args.get("all_levels", True))
+        if object_type == "object":
+            objects = _find_any(parent, args.get("name"), all_levels)
         else:
-            objects = RLPy.RScene.FindObjects(_TYPES[object_type])
+            objects = _find_typed(_TYPES[object_type], parent, args.get("name"), all_levels)
     else:
         raise ValueError("Unsupported object type: %s" % object_type)
     return {"objects": [_object_summary(obj) for obj in objects]}
@@ -80,9 +100,9 @@ def get_object_info(args):
     maximum, center, minimum = RLPy.RVector3(), RLPy.RVector3(), RLPy.RVector3()
     if obj.GetBounds(maximum, center, minimum) == RLPy.RStatus.Success:
         info["bounds"] = {"min": vec(minimum), "center": vec(center), "max": vec(maximum)}
-    position, orientation = RLPy.RVector3(), RLPy.RQuaternion()
+    position, orientation = RLPy.RVector3(), RLPy.RVector3()
     if obj.GetPivot(position, orientation) == RLPy.RStatus.Success:
-        info["pivot"] = {"position": vec(position), "rotation_degrees": quat_to_euler(orientation)}
+        info["pivot"] = {"position": vec(position), "rotation_degrees": {k: math.degrees(getattr(orientation, k)) for k in "xyz"}}
     return info
 
 
@@ -91,7 +111,9 @@ def _node_dict(node, depth):
     if hasattr(node, "GetType"):
         item["type"] = rl_string(node.GetType())
     if depth > 0:
-        item["children"] = [_node_dict(child, depth - 1) for child in node.GetChildren()]
+        # RINode (the scene root) has GetChildren; objects (RIAvatar, RIProp...) do not: use the scene search
+        children = node.GetChildren() if hasattr(node, "GetChildren") else _find_any(node, None, False)
+        item["children"] = [_node_dict(child, depth - 1) for child in children]
     return item
 
 
@@ -178,9 +200,14 @@ def unlink_object(args):
 
 
 def set_object_parent(args):
-    """Parent an object under another object or node; no parent_name re-parents it to the scene root."""
+    """Parent an object under another object, or to the scene root with unparent=true (the root hides it from the name search)."""
     obj = find_by_name(args["name"])
-    parent = find_by_name(args["parent_name"]) if args.get("parent_name") else RLPy.RScene.GetRootNode()
+    if args.get("parent_name"):
+        parent = find_by_name(args["parent_name"])
+    elif args.get("unparent") is True:
+        parent = RLPy.RScene.GetRootNode()
+    else:
+        raise ValueError("parent_name is required (or unparent=true to move the object to the scene root)")
     info = RLPy.RAttachInfo()
     for field, key in (("InheritMove", "inherit_move"), ("InheritRotate", "inherit_rotate"), ("InheritScale", "inherit_scale")):
         if key in args:
@@ -282,8 +309,8 @@ def register(registry):
     add("unlink_object", unlink_object, "Unlink an object from its target at a frame, or only remove the link key there.",
         {"name": _NAME, "frame": _FRAME, "remove_key_only": {"type": "boolean"}}, ["name"])
     add("set_object_parent", set_object_parent,
-        "Set the parent of an object (scene hierarchy, not a keyed link); without parent_name it moves to the scene root.",
-        {"name": _NAME, "parent_name": {"type": "string"}, "inherit_move": {"type": "boolean"},
+        "Set the parent of an object (scene hierarchy, not a keyed link). Give parent_name, or unparent=true to move it to the scene root (the smoke run found the object no longer listed by name afterwards; undo_redo recovers it).",
+        {"name": _NAME, "parent_name": {"type": "string"}, "unparent": {"type": "boolean"}, "inherit_move": {"type": "boolean"},
          "inherit_rotate": {"type": "boolean"}, "inherit_scale": {"type": "boolean"}}, ["name"])
     add("align_object", align_object, "Align an object to a target along an axis or its rotation.",
         {"name": _NAME, "target_name": {"type": "string"}, "axis": {"type": "string", "enum": ["x", "y", "z", "rotation"]},

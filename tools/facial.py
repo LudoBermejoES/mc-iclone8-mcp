@@ -5,7 +5,7 @@ import RLPy
 from tools.avatar import _avatar
 import math
 
-from tools.common import frame_time, require_success, rl_string
+from tools.common import frame_time, ms_time, require_success, rl_string, time_ms
 
 
 def _face(args):
@@ -72,7 +72,7 @@ def add_expression_keys(args):
         raise ValueError("strengths length must be a multiple of expressions length")
     if any(value < 0 or value > 100 for value in strengths):
         raise ValueError("expression strengths must be between 0 and 100")
-    interval = RLPy.RTime(int(args.get("interval_ms", 0)))
+    interval = ms_time(args.get("interval_ms", 0))
     try:
         face.BeginKeyEditing()
         result = face.AddExpressionKeys(RLPy.RGlobal.GetTime(), expressions, strengths, interval)
@@ -126,7 +126,7 @@ def load_vocal(args):
 
 
 def _t(time):
-    return {"ms": time.ToInt(), "frame": RLPy.RGlobal.GetFps().GetFrameIndex(time)}
+    return {"ms": time_ms(time), "frame": RLPy.RGlobal.GetFps().GetFrameIndex(time)}
 
 
 def _strengths(values):
@@ -173,19 +173,20 @@ def get_face_clips(args):
     clips = []
     for index in range(face.GetClipCount()):
         clip = face.GetClip(index)
-        clips.append({"index": index, "start": _t(clip.GetStartOffset()), "length": _t(clip.GetLength())})
+        clips.append({"index": index, "start": _t(clip.GetStartOffset()), "scene_start": _t(clip.ClipTimeToSceneTime(RLPy.RTime())), "length": _t(clip.GetLength())})  # start = offset inside the clip, scene_start = position on the timeline
     return {"avatar": avatar.GetName(), "clips": clips}
 
 
 def add_face_clip(args):
     avatar, face = _face(args)
     start = frame_time(args.get("frame"))
-    length = RLPy.RTime(int(args["length_ms"]))
     if "expressions" in args:
         strengths = _strengths(args["strengths"])
-        require_success(face.AddExpressionClip(start, args["clip_name"], args["expressions"], strengths, RLPy.RTime(int(args.get("interval_ms", 0)))), "iClone could not add the expression clip")
+        require_success(face.AddExpressionClip(start, args["clip_name"], args["expressions"], strengths, ms_time(args.get("interval_ms", 0))), "iClone could not add the expression clip")
     else:
-        require_success(face.AddClip(start, args["clip_name"], length), "iClone could not add the facial clip")
+        if "length_ms" not in args:
+            raise ValueError("length_ms is required for an empty facial clip")
+        require_success(face.AddClip(start, args["clip_name"], ms_time(args["length_ms"])), "iClone could not add the facial clip")
     return {"status": "ok", "avatar": avatar.GetName(), "clip_name": args["clip_name"]}
 
 
@@ -231,7 +232,8 @@ def get_viseme_words(args):
 
 def get_viseme_keys(args):
     avatar, viseme = _viseme(args)
-    keys = [{"viseme_id": k.GetID(), "weight": k.GetWeight(), "time": _t(k.GetTime())} for k in viseme.GetVisemeKeys()]
+    # the vector hands back bare SwigPyObjects without methods: call the class functions on them
+    keys = [{"viseme_id": int(RLPy.RVisemeKey.GetID(k)), "weight": RLPy.RVisemeKey.GetWeight(k), "time": _t(RLPy.RKey.GetTime(k))} for k in viseme.GetVisemeKeys()]
     return {"avatar": avatar.GetName(), "key_count": len(keys), "keys": keys}
 
 
@@ -293,7 +295,7 @@ def add_viseme_clip(args):
         option.SetSmoothValue(*[float(smoothing.get(part, 100)) for part in parts])
         result = viseme.AddVisemeOptionClip(option, start, name)
     elif "length_ms" in args:
-        result = viseme.AddVisemesClip(start, name, RLPy.RTime(int(args["length_ms"])))
+        result = viseme.AddVisemesClip(start, name, ms_time(args["length_ms"]))
     else:
         raise ValueError("Give length_ms (empty clip) or smooth (per-part strength/smooth clip)")
     require_success(result, "iClone could not add the viseme clip")
@@ -310,13 +312,13 @@ def add_viseme_clip_with_data(args):
     keys = RLPy.RVisemeKeyVector()
     for item in args["keys"]:
         key = RLPy.RVisemeKey(int(item["viseme_id"]), float(item.get("weight", 50)))
-        key.SetTime(RLPy.RTime(int(item["time_ms"])))
+        key.SetTime(ms_time(item["time_ms"]))
         keys.append(key)
     words = RLPy.RWordDataVector()
     for item in args.get("words", []):
         word = RLPy.RWordData()
-        word.m_kStart = RLPy.RTime(int(item["start_ms"]))
-        word.m_kEnd = RLPy.RTime(int(item["end_ms"]))
+        word.m_kStart = ms_time(item["start_ms"])
+        word.m_kEnd = ms_time(item["end_ms"])
         word.m_strText = item["text"]
         words.append(word)
     require_success(viseme.AddVisemesClipWithData(frame_time(args.get("frame")), args["clip_name"], audio, keys, words, args.get("text", "")), "iClone could not add the viseme clip")

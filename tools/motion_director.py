@@ -29,8 +29,12 @@ def control_motion_director(args):
     md = _md()
     action = args["action"]
     if action == "start":
+        if not md.IsReady():  # Start failed with ready=false in the smoke run (no Motion Director setup in the scene)
+            raise ValueError("The Motion Director is not ready: it needs a Motion Director scene (props/avatars set up) first")
         result = md.Start()
     elif action == "stop":
+        if not md.IsRunning():
+            return {"status": "ok", "action": action, "running": False}
         result = md.Stop()
     elif action == "begin":
         option = RLPy.RBeginCommandOption()

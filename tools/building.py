@@ -14,6 +14,7 @@ _FLOOR_TYPES = {"first": "REFloorType_FirstFloor", "middle": "REFloorType_Middle
 _MESH_TYPES = {"wall": "REMeshType_Wall", "ground": "REMeshType_Ground", "pillar": "REMeshType_Pillar"}
 _SHAPES = {"square": "REShape_Square", "hypotenuse": "REShape_Hypotenuse"}
 _CONFIRM = "CONFIRM"
+_CRASH_CONFIRM = "EXPERIMENTAL_MAY_CRASH_ICLONE"
 
 _VEC3 = {"type": "object", "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "z": {"type": "number"}}}
 _ELEMENT_SCHEMA = {"type": "object", "properties": {
@@ -170,7 +171,36 @@ def get_building(args):
     return {"name": building.GetName(), "floors": floors, "walls": [{"index": i, "name": w.GetName()} for i, w in enumerate(_walls(building))]}
 
 
+def _check_generate_args(args):
+    """RIBuildingGeneratorObject.GenerateBuilding crashed iClone (access violation) when called without a style: refuse anything incomplete."""
+    if args.get("confirm") != _CRASH_CONFIRM:
+        raise ValueError("generate_building is experimental and has crashed iClone: pass confirm=\"%s\" after saving your work" % _CRASH_CONFIRM)
+    for key in ("floors", "columns", "rows"):
+        if int(args.get(key, 0)) < 1:
+            raise ValueError("%s is required and must be at least 1" % key)
+    style = args.get("style")
+    if not isinstance(style, dict) or not str(style.get("name", "")).strip():
+        raise ValueError("style with a name is required")
+    for key in ("unit_size_x", "unit_size_y"):
+        if float(style.get(key, 0)) <= 0:
+            raise ValueError("style.%s is required and must be greater than 0" % key)
+    needed = ["first_floor"] + (["middle_floor"] if int(args["floors"]) > 2 else []) + (["roof_floor"] if int(args["floors"]) > 1 else [])
+    for key in needed:
+        floor = style.get(key)
+        walls = [w for part in ("grounds", "walls", "ceilings", "pillars") for w in (floor or {}).get(part, [])]
+        if not walls:
+            raise ValueError("style.%s needs at least one wall, ground, ceiling or pillar" % key)
+        for wall in walls:
+            _file(wall.get("file_path") or "")
+            for element in wall.get("elements", []):
+                _file(element.get("file_path") or "")
+            for material in wall.get("materials", []):
+                if material.get("file_path"):
+                    _file(material["file_path"])
+
+
 def generate_building(args):
+    _check_generate_args(args)
     settings = RLPy.RSBuildingSettings()
     for attr, key in (("nFloors", "floors"), ("nTemplate", "template"), ("nColumn", "columns"), ("nRow", "rows")):
         _set(settings, attr, args, key, int)
@@ -273,10 +303,10 @@ def building_object_info(args):
 def register(registry):
     registry["list_buildings"] = {"handler": list_buildings, "main_thread": True, "description": "List the Building Generator buildings in the scene with their floor counts.", "inputSchema": {"type": "object", "properties": {}}}
     registry["get_building"] = {"handler": get_building, "main_thread": True, "description": "List a building's floors (index, name, floor number, unit count) and all its walls (index, name). Omit name when the scene has one building.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}}}
-    registry["generate_building"] = {"handler": generate_building, "main_thread": True, "description": "Generate a building from settings and a style pack description (first, middle and roof floors made of wall lists).", "inputSchema": {"type": "object", "properties": {
-        "floors": {"type": "integer", "minimum": 1}, "template": {"type": "integer", "minimum": 0}, "columns": {"type": "integer", "minimum": 1}, "rows": {"type": "integer", "minimum": 1},
+    registry["generate_building"] = {"handler": generate_building, "main_thread": True, "description": "EXPERIMENTAL, MAY CRASH ICLONE (a call without a style did, 2026-12-12): save the project first. Needs confirm EXPERIMENTAL_MAY_CRASH_ICLONE, floors, columns, rows and a complete style (name, unit_size_x/y, first/middle/roof floors made of wall lists whose files exist); anything missing is refused before iClone is called.", "inputSchema": {"type": "object", "properties": {
+        "confirm": {"type": "string", "enum": [_CRASH_CONFIRM]}, "floors": {"type": "integer", "minimum": 1}, "template": {"type": "integer", "minimum": 0}, "columns": {"type": "integer", "minimum": 1}, "rows": {"type": "integer", "minimum": 1},
         "rotation": _VEC3, "position": _VEC3, "dummy_prop_path": {"type": "string", "description": "Local dummy prop file."},
-        "style": {"type": "object", "properties": {"name": {"type": "string"}, "unit_size_x": {"type": "number"}, "unit_size_y": {"type": "number"}, "first_floor": _FLOOR_SCHEMA, "middle_floor": _FLOOR_SCHEMA, "roof_floor": _FLOOR_SCHEMA}}}}}
+        "style": {"type": "object", "properties": {"name": {"type": "string"}, "unit_size_x": {"type": "number"}, "unit_size_y": {"type": "number"}, "first_floor": _FLOOR_SCHEMA, "middle_floor": _FLOOR_SCHEMA, "roof_floor": _FLOOR_SCHEMA}}}, "required": ["confirm", "floors", "columns", "rows", "style"]}}
     registry["building_floor"] = {"handler": building_floor, "main_thread": True, "description": "Edit a building's floors. action: add_blank (new_floor, template, columns, rows, width, length), duplicate (new_floor), move (target_floor_index, move_up), build / rebuild_keep_facade (floor_info, floor_type, optional custom_name, module_pack, style), delete and clear (need confirm=\"CONFIRM\").", "inputSchema": {"type": "object", "properties": {
         "building": {"type": "string"}, "action": {"type": "string", "enum": ["add_blank", "duplicate", "move", "build", "rebuild_keep_facade", "delete", "clear"]},
         "floor_index": {"type": "integer", "minimum": 0}, "target_floor_index": {"type": "integer", "minimum": 0}, "new_floor": {"type": "integer"}, "move_up": {"type": "boolean"},
