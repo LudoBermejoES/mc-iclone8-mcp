@@ -77,6 +77,9 @@ Dangerous, keep behind the user's yes:
 - `generate_building` crashed iClone (access violation) when called without a style. It
   now refuses unless `confirm="EXPERIMENTAL_MAY_CRASH_ICLONE"` and a complete style
   (name, unit sizes, wall files that exist). Save the project first; it is still unverified.
+- `optimize_float_keys` crashed iClone (round 2) on a control with no keys; it now refuses
+  under 2 keys. Native key operations on empty or missing data can crash iClone instead of
+  raising: read the control's keys (`get_control_keys`) before editing them.
 - `convert_hair` and `convert_fbx_to_rlmotion` can open a modal dialog (missing AutoSkin
   `.rlHair` content; FBX Import Settings) that blocks the plugin until the user closes it.
   They need `confirm` (`MAY_OPEN_DIALOG`, `OPENS_IMPORT_DIALOG`).

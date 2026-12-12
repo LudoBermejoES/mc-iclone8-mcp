@@ -238,6 +238,11 @@ def optimize_float_keys(args):
     obj, control = _control(args)
     if not hasattr(control, "OptimizeKeys"):
         raise ValueError("Not a float control")
+    # OptimizeKeys crashed iClone 8.77 (access violation) on a control with no keys (smoke run 2026-12-12 r2).
+    if control.GetKeyCount() < 2:
+        raise ValueError("The control has %d keys; optimizing needs at least 2" % control.GetKeyCount())
+    if int(args["end_frame"]) <= int(args["start_frame"]):
+        raise ValueError("end_frame must be after start_frame")
     require_success(control.OptimizeKeys(frame_time(args["start_frame"]), frame_time(args["end_frame"]), RLPy.RGlobal.GetFps(), float(args.get("error", 0.5))), "iClone could not optimize the keys")
     return {"status": "ok", "object": obj.GetName(), "control": args["control"]}
 

@@ -31,5 +31,7 @@ class MCPHandler:
             else:
                 raise ValueError("Unsupported method: %s" % method)
             return json.dumps({"jsonrpc": "2.0", "id": request.get("id"), "result": result}, ensure_ascii=False)
+        except KeyError as error:
+            return json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32602, "message": "Missing required argument: %s" % error}}, ensure_ascii=False)
         except Exception as error:
             return json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32603, "message": str(error)}}, ensure_ascii=False)
