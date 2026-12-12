@@ -33,6 +33,9 @@ def _transition(name):
 
 
 def _transition_name(value):
+    # Float controls (PathPosition) store no key transition: iClone 8.77 reads ETransitionType_Count (36) for every key.
+    if value == getattr(RLPy, "ETransitionType_Count", None):
+        return None
     for name, attr in TRANSITIONS.items():
         if getattr(RLPy, attr, None) == value:
             return name
@@ -199,7 +202,13 @@ def set_control_key_transition(args):
     strength = float(args.get("strength", 50.0))
     if strength < 0 or strength > 100:
         raise ValueError("strength must be between 0 and 100")
-    require_success(control.SetKeyTransition(frame_time(args["frame"]), _transition(args["transition"]), strength), "iClone could not set the key transition")
+    if hasattr(control, "OptimizeKeys"):
+        # Live check 2026-12-12: on a float control SetKeyTransition returns Success and stores nothing.
+        raise ValueError("%s is a float control: iClone 8.77 stores no key transition on float controls (only on Transform)" % args["control"])
+    time = frame_time(args["frame"])
+    require_success(control.SetKeyTransition(time, _transition(args["transition"]), strength), "iClone could not set the key transition")
+    if control.GetKeyTransitionType(time) != _transition(args["transition"]):
+        raise RuntimeError("iClone accepted the transition but the key at frame %s does not read it back (is there a key at that frame? see get_control_keys)" % args["frame"])
     return {"status": "ok", "object": obj.GetName(), "control": args["control"], "frame": args["frame"], "transition": args["transition"], "strength": strength}
 
 
@@ -220,6 +229,10 @@ def remove_control_keys(args):
     if args.get("confirm") != CONTROL_CONFIRM:
         raise ValueError("confirm must be %s" % CONTROL_CONFIRM)
     obj, control = _control(args)
+    if hasattr(control, "OptimizeKeys") and not args.get("all"):
+        # Live check 2026-12-12 (PathPosition): RemoveKey(time) deleted every key and detached the path,
+        # RemoveKeyAt and RemoveKeys returned Success and removed nothing.
+        raise ValueError("%s is a float control: iClone 8.77 cannot remove single keys from it (RemoveKey deletes all of them); only all=true is supported" % args["control"])
     if "index" in args:
         result = control.RemoveKeyAt(int(args["index"]))
     elif "frame" in args:
@@ -238,14 +251,12 @@ def optimize_float_keys(args):
     obj, control = _control(args)
     if not hasattr(control, "OptimizeKeys"):
         raise ValueError("Not a float control")
-    # OptimizeKeys crashed iClone 8.77 (access violation) on a control with no keys (smoke run 2026-12-12 r2).
-    if control.GetKeyCount() < 2:
-        raise ValueError("The control has %d keys; optimizing needs at least 2" % control.GetKeyCount())
-    if int(args["end_frame"]) <= int(args["start_frame"]):
-        raise ValueError("end_frame must be after start_frame")
-    # `error` is in the control's own value units (PathPosition runs 0-1): r3 removed nothing at 0.01 on keys 0/0.6716/.../1
-    require_success(control.OptimizeKeys(frame_time(args["start_frame"]), frame_time(args["end_frame"]), RLPy.RGlobal.GetFps(), float(args.get("error", 0.5))), "iClone could not optimize the keys")
-    return {"status": "ok", "object": obj.GetName(), "control": args["control"]}
+    # Live checks 2026-12-12 (PathPosition, iClone 8.77): OptimizeKeys left 1 of 11 keys whatever the error and the
+    # frame range (0.001 to 0.5, range 12-48 too), crashed iClone with the range past the last key, and with 3 keys
+    # removed nothing. RemoveKey on float controls deletes every key, so no safe reduction can be written either.
+    raise RuntimeError("optimize_float_keys is not supported: iClone 8.77's RFloatControl.OptimizeKeys collapses the keys "
+                       "to the first one (or crashes iClone), and float keys cannot be removed one by one. %s keeps its %d keys"
+                       % (args["control"], control.GetKeyCount()))
 
 
 def register(registry):
@@ -262,11 +273,11 @@ def register(registry):
     add("get_clip_details", get_clip_details, "Read an animation, face or viseme clip: start, length, speed, loops, fade in/out, transition range and layer control names (times in ms and frames).", clip, ["name", "clip_index"])
     add("set_clip_properties", set_clip_properties, "Change a clip's length, transition range, fade in/out, layer control names or timecode. Speed and loop count have their own tools (set_clip_speed, set_clip_loop_count).", dict(clip, length_ms={"type": "integer", "minimum": 0}, transition_range_ms={"type": "integer", "minimum": 0}, fade_in=fade, fade_out=fade, weight_layer_control={"type": "string"}, rts_layer_control={"type": "string"}, rts_clip_control={"type": "string"}, timecode={"type": "object", "properties": {"fps": {"type": "number"}, "milliseconds": {"type": "number"}}, "required": ["fps", "milliseconds"]}), ["name", "clip_index"])
     add("convert_clip_time", convert_clip_time, "Convert a scene frame to clip time, or clip time to a scene frame, taking speed and offset into account. Give exactly one of scene_frame or clip_frame.", dict(clip, scene_frame=frame, clip_frame=frame), ["name", "clip_index"])
-    add("get_control_keys", get_control_keys, "List the keys of an object's (or a clip's) control: time, value, transition type and strength. Transform values are position, scale and rotation in degrees.", dict(control, max_keys={"type": "integer", "minimum": 1}), ["name", "control"])
+    add("get_control_keys", get_control_keys, "List the keys of an object's (or a clip's) control: time, value, transition type and strength (transition null on float controls, which store none). Transform values are position, scale and rotation in degrees.", dict(control, max_keys={"type": "integer", "minimum": 1}), ["name", "control"])
     add("get_control_value", get_control_value, "Read a control's interpolated value at a frame (default current frame).", dict(control, frame=frame), ["name", "control"])
     add("set_control_value", set_control_value, "Set a float control's value with a key at a frame (default current frame). Use set_transform for Transform.", dict(control, frame=frame, value={"type": "number"}, transition=trans), ["name", "control", "value"])
     add("set_control_key_value_at", set_control_key_value_at, "Change the value of the float key with the given index.", dict(control, index={"type": "integer", "minimum": 0}, value={"type": "number"}), ["name", "control", "index", "value"])
-    add("set_control_key_transition", set_control_key_transition, "Set the interpolation type and strength of the key at a frame, on any control.", dict(control, frame=frame, transition=trans, strength={"type": "number", "minimum": 0, "maximum": 100}), ["name", "control", "frame", "transition"])
+    add("set_control_key_transition", set_control_key_transition, "Set the interpolation type and strength of the key at a frame of a Transform control (float controls such as PathPosition store no transition; refused).", dict(control, frame=frame, transition=trans, strength={"type": "number", "minimum": 0, "maximum": 100}), ["name", "control", "frame", "transition"])
     add("move_control_keys", move_control_keys, "Move one key (frame + offset_frames) or all keys of a control (start_frame: they begin there).", dict(control, frame=frame, offset_frames={"type": "integer"}, start_frame=frame), ["name", "control"])
-    add("remove_control_keys", remove_control_keys, "Remove keys of a control by index, frame, frame range, or all. Destructive.", dict(control, index={"type": "integer", "minimum": 0}, frame=frame, start_frame=frame, end_frame=frame, exclude_bound={"type": "boolean"}, all={"type": "boolean"}, confirm={"type": "string", "enum": [CONTROL_CONFIRM]}), ["name", "control", "confirm"])
-    add("optimize_float_keys", optimize_float_keys, "Reduce redundant keys of a float control between two frames. error is the tolerance in the control's own value units (default 0.5: for a 0-1 control such as PathPosition pass a small value like 0.01 and expect few removals); the reply does not count removed keys, read get_control_keys after.", dict(control, start_frame=frame, end_frame=frame, error={"type": "number", "minimum": 0}), ["name", "control", "start_frame", "end_frame"])
+    add("remove_control_keys", remove_control_keys, "Remove keys of a control by index, frame, frame range, or all. Destructive. Float controls (PathPosition) accept only all=true.", dict(control, index={"type": "integer", "minimum": 0}, frame=frame, start_frame=frame, end_frame=frame, exclude_bound={"type": "boolean"}, all={"type": "boolean"}, confirm={"type": "string", "enum": [CONTROL_CONFIRM]}), ["name", "control", "confirm"])
+    add("optimize_float_keys", optimize_float_keys, "Not supported in iClone 8.77 (always refuses, changes nothing): the native key reduction collapses a float control to its first key or crashes iClone.", dict(control, start_frame=frame, end_frame=frame, error={"type": "number", "minimum": 0}), ["name", "control", "start_frame", "end_frame"])

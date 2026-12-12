@@ -95,11 +95,20 @@ def replace_prop_mesh(args):
 
 def accessory_operation(args):
     """Accessory operations: transfer_skin_weight (from a template type), convert_to_hair, convert_to_face_hair."""
-    obj = _need(find_by_name(args["name"]), "ConvertToHair", "an accessory")
+    obj = find_by_name(args["name"])
     operation = args["operation"]
     if operation == "transfer_skin_weight":
-        require_success(obj.TransferSkinWeight(args["template_type"]), "iClone could not transfer the skin weights")
-    elif operation == "convert_to_hair":
+        # Accessories and clothes have TransferSkinWeight; avatar parts (Stubble) and hair only convert. Name search
+        # returns a cloth without its RICloth methods (2026-12-12), so take it from its avatar.
+        if not hasattr(obj, "TransferSkinWeight"):
+            parts = [p for a in RLPy.RScene.GetAvatars() for p in list(a.GetClothes()) + list(a.GetAccessories(True)) if p.GetName() == args["name"]]
+            obj = _need(parts[0] if parts else obj, "TransferSkinWeight", "an accessory or a cloth")
+        require_success(obj.TransferSkinWeight(args.get("template_type", "Default")),
+                        "iClone could not transfer the skin weights. Live check 2026-12-12: every template name tried failed on a cloth "
+                        "(Default, Pants, Skirt, Shoes, Gloves, Full Body, Upper/Lower Body...); RLPy documents no valid value")
+        return {"status": "ok", "name": args["name"], "operation": operation}
+    _need(obj, "ConvertToHair", "an accessory, avatar part or hair")
+    if operation == "convert_to_hair":
         if args.get("hair_type") not in _HAIR:
             raise ValueError("hair_type must be one of %s" % sorted(_HAIR))
         require_success(obj.ConvertToHair(_HAIR[args["hair_type"]]), "iClone could not convert the accessory to hair")

@@ -9,10 +9,15 @@ def _find(name=None):
     current = RLPy.RScene.GetCurrentCamera()
     if name and current is not None and current.GetName() == name:
         return current
-    camera = RLPy.RScene.FindObject(RLPy.EObjectType_Camera, name) if name else current
-    if camera is None:
-        raise ValueError("Camera not found")
-    return camera
+    if not name:
+        if current is None:
+            raise ValueError("Camera not found")
+        return current
+    # FindObject misses the Preview Camera once another camera is current; FindObjects still lists it (2026-12-12).
+    for camera in RLPy.RScene.FindObjects(RLPy.EObjectType_Camera):
+        if camera.GetName() == name:
+            return camera
+    raise ValueError("Camera not found: %s" % name)
 
 
 def _transform_control(camera):
@@ -234,20 +239,50 @@ def set_camera_look_at(args):
     return {"status": "ok", "camera": camera.GetName(), "target": target.GetName()}
 
 
+_CAMERA_MENU = {"linear": "&Linear Camera", "orbit": "&Orbit Camera"}
+
+
+def _menu_camera(kind):
+    """Trigger iClone's Create > Camera > Linear/Orbit Camera menu item (RLPy has no camera constructor)."""
+    from PySide2 import QtWidgets
+    from shiboken2 import wrapInstance
+    window = wrapInstance(int(RLPy.RUi.GetMainWindow()), QtWidgets.QMainWindow)
+    for menu in window.menuBar().findChildren(QtWidgets.QMenu):
+        if menu.title().replace("&", "") != "Create":
+            continue
+        for action in menu.actions():
+            if action.menu() is not None and action.text().replace("&", "") == "Camera":
+                for item in action.menu().actions():
+                    if item.text() == _CAMERA_MENU[kind]:
+                        item.trigger()
+                        return
+    raise RuntimeError("iClone's Create > Camera > %s menu item was not found (English UI expected)" % _CAMERA_MENU[kind].replace("&", ""))
+
+
 def create_camera(args):
-    """RLPy has no camera constructor: the only way to add a scene camera is to load a camera content file (.iCam)."""
+    """Add a scene camera from the Create > Camera menu (linear or orbit), or by loading an .iCam content file."""
     import os
-    path = os.path.abspath(args["path"])
-    if not os.path.isfile(path) or not path.lower().endswith(".icam"):
-        raise ValueError("path must be an existing .iCam file (iClone camera content, Template or Custom > Camera)")
+    previous = RLPy.RScene.GetCurrentCamera()
     before = {c.GetID() for c in RLPy.RScene.GetCameras()}
-    require_success(RLPy.RFileIO.LoadFile(path), "iClone could not load the camera file")
+    if args.get("path"):
+        path = os.path.abspath(args["path"])
+        if not os.path.isfile(path) or not path.lower().endswith(".icam"):
+            raise ValueError("path must be an existing .iCam file (iClone camera content, Template or Custom > Camera)")
+        require_success(RLPy.RFileIO.LoadFile(path), "iClone could not load the camera file")
+    else:
+        kind = args.get("kind", "linear")
+        if kind not in _CAMERA_MENU:
+            raise ValueError("kind must be linear or orbit")
+        _menu_camera(kind)
     new = [c for c in RLPy.RScene.GetCameras() if c.GetID() not in before]
     if not new:
-        raise RuntimeError("The camera file loaded but no new camera appeared in the scene")
+        raise RuntimeError("No new camera appeared in the scene")
     if args.get("new_name"):
         new[0].SetName(args["new_name"])
-    return {"status": "ok", "cameras": [c.GetName() for c in new]}
+    # The menu item makes the new camera current; keep the viewport on the previous one unless asked.
+    if not args.get("activate") and previous is not None:
+        RLPy.RScene.SetCurrentCamera(previous)
+    return {"status": "ok", "cameras": [c.GetName() for c in new], "current_camera": RLPy.RScene.GetCurrentCamera().GetName()}
 
 
 def register(registry):
@@ -268,4 +303,4 @@ def register(registry):
     registry["set_camera_look_at"] = {"handler": set_camera_look_at, "main_thread": True, "description": "Aim a camera at an object at the current frame by creating rotation keys.", "inputSchema": {"type": "object", "properties": {"name": name, "target_name": {"type": "string"}}, "required": ["target_name"]}}
     registry["set_camera_location"] = {"handler": set_camera_location, "main_thread": True, "description": "Move a camera to a preset view: front, right, top, left, bottom, back, face, all, focus or home.", "inputSchema": {"type": "object", "properties": {"name": name, "location": {"type": "string", "enum": [l.lower() for l in _LOCATIONS]}}, "required": ["location"]}}
     registry["set_camera_world_view"] = {"handler": set_camera_world_view, "main_thread": True, "description": "Place a camera at a world position with a view direction and up vector.", "inputSchema": {"type": "object", "properties": {"name": name, "position": xyz, "view": xyz, "up": xyz}, "required": ["position", "view"]}}
-    registry["create_camera"] = {"handler": create_camera, "main_thread": True, "description": "Add a scene camera by loading an .iCam content file (RLPy has no camera constructor, so a camera that can be animated needs such a file; the Preview Camera cannot be cloned). Untested.", "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "Path of an .iCam file."}, "new_name": {"type": "string"}}, "required": ["path"]}}
+    registry["create_camera"] = {"handler": create_camera, "main_thread": True, "description": "Add a real scene camera (animatable, unlike the Preview Camera) at the current view: iClone's Create > Camera menu (kind linear or orbit, default linear), or load an .iCam file with path. The current camera stays current unless activate is true. Cameras cannot be cloned.", "inputSchema": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["linear", "orbit"]}, "path": {"type": "string", "description": "Optional .iCam file to load instead of the menu"}, "new_name": {"type": "string"}, "activate": {"type": "boolean", "description": "Make the new camera current (default false)"}}}}

@@ -192,12 +192,13 @@ def set_floor_contact(args):
     done, warnings = [], []
     if args.get("contact") is not None:
         kind = enum_value("EFloorContactType", args["contact"])
-        before = avatar.GetFloorContactValue(kind)
         require_success(avatar.SetFloorContactValue(kind, float(args["value"])), "iClone could not set the floor contact value")
-        done.append("contact")
         after = avatar.GetFloorContactValue(kind)
-        if abs(after - float(args["value"])) > 1e-3:  # smoke r3: SetFloorContactValue returned Success but the value did not change
-            warnings.append("%s still reads %s after setting %s (was %s): iClone accepted the call but did not apply it" % (args["contact"], after, args["value"], before))
+        if abs(after - float(args["value"])) > 1e-3:
+            # Live check 2026-12-12: Success and no change for foot and hand contacts, selected or not, after a time change.
+            raise RuntimeError("Setting floor contact values is not supported: iClone 8.77's SetFloorContactValue returns Success "
+                               "and changes nothing (%s still reads %s, asked %s). auto_adjust_foot_height is separate" % (args["contact"], after, args["value"]))
+        done.append("contact")
     if args.get("auto_adjust_foot_height"):
         foot = enum_value("EFloorContactType", "FootBottom")
         before = avatar.GetFloorContactValue(foot)
@@ -275,7 +276,11 @@ def load_accessory_with_skin_weights(args):
     """Load an accessory file and transfer skin weights from a template type onto the avatar."""
     avatar = _avatar(args.get("avatar_name"))
     path = need_file(args["path"])
-    require_success(avatar.LoadAccessoryWithTransferSkinWeight(path, args["template_type"]), "iClone could not load the accessory")
+    if not path.lower().endswith(".obj"):
+        raise ValueError("path must be an .obj mesh modelled on the avatar in T-pose (Reallusion's example); .iProp and other content files fail")
+    require_success(avatar.LoadAccessoryWithTransferSkinWeight(path, args.get("template_type", "Default")),
+                    "iClone could not load the accessory. Live check 2026-12-12: a box OBJ with template 'Default' (Reallusion's "
+                    "documented value) failed too; the mesh probably has to fit the avatar's body")
     return {"status": "ok", "avatar": avatar.GetName(), "path": path}
 
 
@@ -307,10 +312,10 @@ def register(registry):
     _add(registry, "set_clip_loop_count", set_clip_loop_count, "Set how many times a body clip loops, by resizing the clip to loop_count cycles (RIClip has no loop setter).", _t({"clip_index": {"type": "integer", "minimum": 0}, "loop_count": {"type": "number", "exclusiveMinimum": 0}}, ["clip_index", "loop_count"]))
     _add(registry, "get_avatar_parts", get_avatar_parts, "List an avatar's parts (eyes, teeth, ...), clothes, hairs and accessories with their types.", _t())
     _add(registry, "get_floor_contact", get_floor_contact, "Read the avatar's 12 hand and foot floor-contact values.", _t())
-    _add(registry, "set_floor_contact", set_floor_contact, "Set one floor-contact value (contact such as FootBottom, HandFront) and/or auto-adjust the foot height.", _t({"contact": _S, "value": _N, "auto_adjust_foot_height": _B}))
+    _add(registry, "set_floor_contact", set_floor_contact, "Auto-adjust the foot height (auto_adjust_foot_height). Setting a contact value is refused: iClone 8.77 accepts it and changes nothing.", _t({"contact": _S, "value": _N, "auto_adjust_foot_height": _B}))
     _add(registry, "set_avatar_options", set_avatar_options, "Set subdivision level, render subdivision level, morpher constraints, or refresh wrinkles.", _t({"subdivision_level": _I, "render_subdivision_level": _I, "morpher_constraints_enabled": _B, "update_wrinkle": _B}))
     _add(registry, "convert_avatar", convert_avatar, "Convert an avatar to another character level (ActorBuild, LOD1, LOD2). Cannot be undone; needs confirm CONVERT_AVATAR.", _t({"level": {"type": "string", "enum": ["ActorBuild", "LOD1", "LOD2"]}, "bake_expression": _B, "bake_texture": _B, "reduce_bone_pose": {"type": "string", "enum": ["TPose", "Default", "Current", "Custom"]}, "confirm": {"type": "string", "description": "Exact value: CONVERT_AVATAR"}}, ["level", "confirm"]))
     _add(registry, "replace_avatar_mesh", replace_avatar_mesh, "Replace one avatar mesh with an OBJ file, optionally splitting and auto-rigging. Needs confirm REPLACE_AVATAR_MESH.", _t({"mesh_name": _S, "obj_path": _S, "split_objects": _B, "auto_rig": _B, "confirm": {"type": "string", "description": "Exact value: REPLACE_AVATAR_MESH"}}, ["mesh_name", "obj_path", "confirm"]))
     _add(registry, "characterize_avatar", characterize_avatar, "Run HIK characterization from a profile file on a non-standard avatar. Needs confirm CHARACTERIZE_AVATAR.", _t({"profile_path": _S, "apply_tpose": _B, "apply_bone_mapping": _B, "confirm": {"type": "string", "description": "Exact value: CHARACTERIZE_AVATAR"}}, ["profile_path", "confirm"]))
     _add(registry, "save_hik_profile", save_hik_profile, "Save the avatar's HIK profile to a file.", _t({"path": _S}, ["path"]))
-    _add(registry, "load_accessory_with_skin_weights", load_accessory_with_skin_weights, "Load an accessory file onto the avatar and transfer skin weights from a template type.", _t({"path": _S, "template_type": _S}, ["path", "template_type"]))
+    _add(registry, "load_accessory_with_skin_weights", load_accessory_with_skin_weights, "Load an OBJ accessory (modelled on the avatar in T-pose) and transfer skin weights; template_type defaults to 'Default', the only documented value. Unverified: no fitting OBJ was at hand.", _t({"path": _S, "template_type": _S}, ["path"]))

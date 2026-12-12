@@ -27,4 +27,8 @@ def find_by_name(name):
         obj = RLPy.RScene.FindObject(object_type, name)
         if obj is not None:
             return obj
+    # FindObject misses the Preview Camera once another camera is current; FindObjects still lists it (2026-12-12).
+    for obj in RLPy.RScene.FindObjects(RLPy.EObjectType_Camera):
+        if obj.GetName() == name:
+            return obj
     raise ValueError("Object not found: %s" % name)

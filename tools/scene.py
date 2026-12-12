@@ -164,6 +164,9 @@ def delete_object(args):
 
 def clone_object(args):
     source = find_by_name(args["name"])
+    if source.GetType() == RLPy.EObjectType_Camera:
+        # Live check 2026-12-12: Clone() returns None for the Preview Camera and for menu-made cameras alike.
+        raise ValueError("iClone 8.77 cannot clone cameras: use create_camera (Create > Camera menu, at the current view)")
     clone = source.Clone()
     if clone is None:
         raise RuntimeError("iClone could not clone object")

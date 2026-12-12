@@ -304,9 +304,11 @@ def set_material_options(args):
     warnings = []
     if "two_sided" in args:
         require_success(component.SetTwoSidedMaterial(mesh_name, material_name, bool(args["two_sided"])), "iClone could not set two-sided")
+        if bool(component.IsTwoSidedMaterial(mesh_name, material_name)) != bool(args["two_sided"]):
+            # Live check 2026-12-12: Success, value unchanged on prop and avatar (hair, tongue) materials alike.
+            raise RuntimeError("two_sided is not supported: iClone 8.77's SetTwoSidedMaterial returns Success and changes nothing "
+                               "(it still reads %s). Applied before it: %s; nothing after it was applied" % (not args["two_sided"], done or "nothing"))
         done.append("two_sided")
-        if bool(component.IsTwoSidedMaterial(mesh_name, material_name)) != bool(args["two_sided"]):  # smoke r3: Success returned, value unchanged
-            warnings.append("two_sided still reads %s after setting it: iClone accepted the call but did not apply it" % (not args["two_sided"]))
     if "reflection_enabled" in args:
         require_success(component.SetReflectionEnable(mesh_name, material_name, bool(args["reflection_enabled"])), "iClone could not set reflection")
         done.append("reflection_enabled")
@@ -544,7 +546,7 @@ def register(registry):
     registry["remove_uv_data_key"] = _tool(remove_uv_data_key, "Remove the UV key at the current time on a texture channel.", {"channel": _CH})
     registry["load_video_texture"] = _tool(load_video_texture, "Load a video into a texture channel and optionally set its volume.", {"channel": _CH, "video_path": {"type": "string"}, "volume": {"type": "number"}, "mute": {"type": "boolean"}}, ("name", "video_path"))
     registry["set_material_attribute"] = _tool(set_material_attribute, "Set a tessellation attribute of a material.", {"attribute": {"type": "string", "enum": ["TessellationLevel", "TessellationMultiplier", "TessellationThreshold"]}, "value": {"type": "number"}}, ("name", "attribute", "value"))
-    registry["set_material_options"] = _tool(set_material_options, "Set non-animated material options. All fields are optional and applied in order: make_unique, two_sided, reflection_enabled, refraction_enabled, shader, shader_parameter, shader_texture, attribute, material settings (alpha/shadow thresholds, sRGB channels), then new_name.", {
+    registry["set_material_options"] = _tool(set_material_options, "Set non-animated material options. All fields are optional and applied in order: make_unique, two_sided (refused: iClone 8.77 ignores it), reflection_enabled, refraction_enabled, shader, shader_parameter, shader_texture, attribute, material settings (alpha/shadow thresholds, sRGB channels), then new_name.", {
         "make_unique": {"type": "boolean"}, "two_sided": {"type": "boolean"}, "reflection_enabled": {"type": "boolean"}, "refraction_enabled": {"type": "boolean"},
         "shader": {"type": "string", "description": "Shader name from get_material_details available_shaders"},
         "shader_parameter": {"type": "object", "properties": {"name": {"type": "string"}, "value": {"description": "Number or list of numbers"}}, "required": ["name", "value"]},

@@ -50,5 +50,6 @@ def rl_string(value):
 
 
 def items(vector):
-    """Elements of a SWIG std::vector by index: iterating the vector yields bare SwigPyObjects (smoke r3)."""
-    return [vector[i] for i in range(len(vector))]
+    """Copies of the elements of a SWIG std::vector. Iterating yields bare SwigPyObjects (smoke r3), and vector[i]
+    is a reference into the vector: kept past the vector's life it dangled and crashed iClone (smoke r4)."""
+    return [type(vector[i])(vector[i]) for i in range(len(vector))]

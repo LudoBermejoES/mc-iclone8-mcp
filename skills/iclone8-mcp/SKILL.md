@@ -153,6 +153,28 @@ Fixed offline after round 3 (not re-run, round 4 must check each):
   errors explain the soft-cloth requirement; `add_viseme_clip` warns when no clip is at the
   requested frame; `create_camera` (new, loads an `.iCam`, untested).
 
+Round 5 (2026-12-12, live probes against iClone 8.77; these supersede the older lists below):
+
+- Cameras: `create_camera` with no path triggers iClone's Create > Camera > Linear/Orbit Camera menu (English UI)
+  and gives a real, animatable camera at the current view; the previous camera stays current unless
+  `activate=true`. Verified: create, `set_camera_transform`, `get_camera_capabilities`, switching back to the
+  Preview Camera (name search now also scans `FindObjects`, which still lists it once it is not current).
+  `clone_object` refuses cameras (Clone returns None for every camera).
+- Key transitions exist only on Transform controls (`set_control_key_transition` verified, read back by
+  `get_control_keys`). Float controls (PathPosition, the only one props expose) store none: the tool refuses,
+  `get_control_keys` reads `transition: null`.
+- Float keys are unsafe natively: `RemoveKey(time)` deletes every key and detaches the path, `RemoveKeyAt` /
+  `RemoveKeys` do nothing, `OptimizeKeys` collapses to the first key whatever the error and range, and crashed
+  iClone with the range past the last key. `optimize_float_keys` always refuses; `remove_control_keys` on a
+  float control accepts only `all=true`.
+- Refused with the reason (iClone returns Success and changes nothing): `set_floor_contact` contact values,
+  `set_material_options` two_sided.
+- `accessory_operation` transfer_skin_weight now reaches the cloth/accessory (from its avatar); iClone rejects
+  every template name tried (Default, Pants, Skirt, Shoes, Gloves, Full Body...). `load_accessory_with_skin_weights`
+  needs an .obj (template default 'Default'); a box OBJ failed: positive path unverified.
+- SWIG vectors: `common.items` copies each element while the vector is alive (an index reference outliving the
+  vector is the likely cause of the r4 reach-key crash).
+
 Still broken or unknown (round 3 evidence):
 
 - `set_floor_contact` and `set_material_options` two_sided: iClone accepts the call and changes
