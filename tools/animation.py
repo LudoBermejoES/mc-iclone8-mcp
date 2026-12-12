@@ -47,26 +47,30 @@ def _owner(args):
     return obj
 
 
-def _scene_start(component, clip, index):
+def _scene_start(component, clip):
     """Scene time where the clip starts. ClipTimeToSceneTime reads 0 for viseme clips placed later (live check
-    2026-12-12, clip at frame 300), so when its answer does not hit the clip, scan the timeline: clips do not
-    overlap on a track and come in time order, so the index-th run of frames covered by a clip is this clip."""
+    2026-12-12, clips at frames 300 and 900), so when its answer does not hit the clip, scan the timeline for the runs
+    of frames covered by a clip and pick the run with this clip's length (clip indexes follow insertion, not time)."""
     fps = RLPy.RGlobal.GetFps()
+    length = clip.GetLength().ToInt()
     start = clip.ClipTimeToSceneTime(RLPy.RTime())
-    middle = fps.GetFrameIndex(start) + max(1, fps.GetFrameIndex(clip.GetLength()) // 2)
-    hit = component.GetClipByTime(fps.IndexedFrameTime(middle))
-    if hit is not None and hit.GetLength().ToInt() == clip.GetLength().ToInt():
+    hit = component.GetClipByTime(fps.IndexedFrameTime(fps.GetFrameIndex(start) + max(1, fps.GetFrameIndex(clip.GetLength()) // 2)))
+    if hit is not None and hit.GetLength().ToInt() == length:
         return start, None
-    runs, previous = [], None
+    runs, previous = [], None  # (first frame, clip length in ticks) of each stretch covered by one clip length
     for frame in range(fps.GetFrameIndex(RLPy.RGlobal.GetEndTime()) + 1):
         hit = component.GetClipByTime(fps.IndexedFrameTime(frame))
-        length = hit.GetLength().ToInt() if hit is not None else None
-        if hit is not None and (previous is None or length != previous):
-            runs.append(frame)
-        previous = length
-    if len(runs) != component.GetClipCount():
-        return None, "scene_start unknown: %d clip runs found on the timeline for %d clips" % (len(runs), component.GetClipCount())
-    return fps.IndexedFrameTime(runs[index]), None
+        current = hit.GetLength().ToInt() if hit is not None else None
+        if hit is not None and current != previous:
+            runs.append((frame, current))
+        previous = current
+    # Only trust the scan when every clip has its own run and its own length: back-to-back clips merge into one
+    # run, and a 4-clip test with equal lengths gave a wrong start (live check 2026-12-13).
+    lengths = [component.GetClip(i).GetLength().ToInt() for i in range(component.GetClipCount())]
+    matches = [frame for frame, run_length in runs if run_length == length]
+    if len(runs) != len(lengths) or len(set(lengths)) != len(lengths) or len(matches) != 1:
+        return None, "scene_start unknown: iClone reports 0 for this clip and the timeline scan is ambiguous (clips of equal length or back to back)"
+    return fps.IndexedFrameTime(matches[0]), None
 
 
 def _clip_component(args):
@@ -91,7 +95,7 @@ def _clip(args):
 
 def get_clip_details(args):
     obj, component, clip, index = _clip_component(args)
-    scene_start, note = _scene_start(component, clip, index)
+    scene_start, note = _scene_start(component, clip)
     result = {
         "object": obj.GetName(), "track": args.get("track", "skeleton"), "clip_index": index,
         "type": rl_string(clip.GetType()),

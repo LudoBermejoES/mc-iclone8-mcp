@@ -81,7 +81,7 @@ def make_sub_prop(args):
     before = {p.GetID() for p in RLPy.RScene.FindObjects(RLPy.EObjectType_Prop)}
     require_success(obj.MakeSubProp(bool(args.get("show_progress", False))),
                     "iClone could not make a sub-prop. Live check 2026-12-12: MakeSubProp fails even on a selected 2-mesh prop; "
-                    "to split a multi-mesh OBJ/FBX into sub-props, answer Yes to 'break up the meshes into sub-props?' when loading it")
+                    "to split a multi-mesh OBJ into sub-props, answer Yes to 'break up the meshes into sub-props?' when loading it (verified)")
     created = [p.GetName() for p in RLPy.RScene.FindObjects(RLPy.EObjectType_Prop) if p.GetID() not in before]
     return {"status": "ok", "name": obj.GetName(), "new_props": created}
 
