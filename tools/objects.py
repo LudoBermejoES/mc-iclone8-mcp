@@ -12,8 +12,9 @@ _SEARCH_TYPES = (
     RLPy.EObjectType_DirectionalLight,
 )
 
-if hasattr(RLPy, "EObjectType_Path"):
-    _SEARCH_TYPES += (RLPy.EObjectType_Path,)
+for _extra in ("Path", "Hair", "Cloth", "Accessory", "PopcornFX", "MDProp", "Sky"):
+    if hasattr(RLPy, "EObjectType_" + _extra):
+        _SEARCH_TYPES += (getattr(RLPy, "EObjectType_" + _extra),)
 
 
 def find_by_name(name):

@@ -31,7 +31,57 @@ def get_light(args):
                 data[key] = method()
             except Exception:
                 data[key] = None
+    method = getattr(light, "GetRectWidthHeight", None)
+    if method:
+        try:
+            size = method()
+            data["rect_width"], data["rect_height"] = size.x, size.y
+        except Exception:
+            pass
+    if hasattr(light, "GetSpotLightBeam"):
+        try:
+            # SWIG float& out-parameters: some builds return (status, angle, falloff, attenuation)
+            beam = light.GetSpotLightBeam(0.0, 0.0, 0.0)
+            if isinstance(beam, (tuple, list)) and len(beam) >= 4:
+                data["spot_angle"], data["spot_falloff"], data["spot_attenuation"] = beam[1], beam[2], beam[3]
+        except Exception:
+            pass
     return data
+
+
+def list_lights(args):
+    """Every light in the scene with its type and active state."""
+    lights, seen = [], set()
+    for object_type in (RLPy.EObjectType_Light, RLPy.EObjectType_SpotLight, RLPy.EObjectType_PointLight, RLPy.EObjectType_DirectionalLight):
+        for light in RLPy.RScene.FindObjects(object_type):
+            if light.GetName() not in seen:
+                seen.add(light.GetName())
+                lights.append({"name": light.GetName(), "type": rl_string(light.GetType()), "active": light.GetActive()})
+    return {"lights": lights}
+
+
+def get_light_avatar(args):
+    """Light avatar (the character-shaped light helper): generation, type and visibility at the current time."""
+    names = [args["name"]] if args.get("name") else None
+    avatars = RLPy.RScene.FindObjects(RLPy.EObjectType_LightAvatar)
+    result = [{"name": a.GetName(), "generation": rl_string(a.GetGeneration()), "avatar_type": rl_string(a.GetAvatarType()), "visible": a.IsVisible(current_time())} for a in avatars if names is None or a.GetName() in names]
+    if names and not result:
+        raise ValueError("Light avatar not found: %s" % names[0])
+    return {"light_avatars": result}
+
+
+def save_light_file(args):
+    """Export a light's IES profile or rectangular light texture to a file."""
+    light = _find(args.get("name"))
+    for key, method_name in (("ies_path", "SaveIes"), ("rect_texture_path", "SaveRectTexture")):
+        if key in args:
+            path = os.path.abspath(args[key])
+            if not os.path.isdir(os.path.dirname(path)):
+                raise ValueError("Output folder not found: %s" % os.path.dirname(path))
+            method = getattr(light, method_name, None)
+            if method is None or method(path) != RLPy.RStatus.Success:
+                raise RuntimeError("iClone could not save the light file")
+    return {"status": "ok", "name": light.GetName()}
 
 
 def set_light(args):
@@ -90,5 +140,8 @@ def set_light(args):
 
 
 def register(registry):
-    registry["get_light"] = {"handler": get_light, "main_thread": True, "description": "Lit les propriétés de base et avancées d'une lumière iClone 8.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}}}
-    registry["set_light"] = {"handler": set_light, "main_thread": True, "description": "Modifie les propriétés de base et avancées des lumières iClone 8.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "active": {"type": "boolean"}, "multiplier": {"type": "number"}, "color": {"type": "object"}, "range": {"type": "number"}, "inverse_square": {"type": "boolean"}, "cast_shadow": {"type": "boolean"}, "rectangle_shape": {"type": "boolean"}, "tube_shape": {"type": "boolean"}, "tube_length": {"type": "number"}, "tube_radius": {"type": "number"}, "tube_soft_radius": {"type": "number"}, "rect_width": {"type": "number"}, "rect_height": {"type": "number"}, "spot_angle": {"type": "number"}, "spot_falloff": {"type": "number"}, "spot_attenuation": {"type": "number"}, "transmission": {"type": "boolean"}, "shadow_strength": {"type": "number"}, "ies_path": {"type": "string"}, "rect_texture_path": {"type": "string"}, "clear_rect_texture": {"type": "boolean"}}}}
+    registry["get_light"] = {"handler": get_light, "main_thread": True, "description": "Read the basic and advanced properties of an iClone 8 light (the first light when no name is given), including rectangle size and spot beam when available.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}}}
+    registry["list_lights"] = {"handler": list_lights, "main_thread": True, "description": "List every light in the scene with its type and active state.", "inputSchema": {"type": "object", "properties": {}}}
+    registry["get_light_avatar"] = {"handler": get_light_avatar, "main_thread": True, "description": "Read the light avatar objects of the scene: generation, avatar type and visibility at the current time.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}}}
+    registry["save_light_file"] = {"handler": save_light_file, "main_thread": True, "description": "Save a light's IES profile and/or rectangular light texture to a file (the output folder must exist).", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "ies_path": {"type": "string"}, "rect_texture_path": {"type": "string"}}}}
+    registry["set_light"] = {"handler": set_light, "main_thread": True, "description": "Change the basic and advanced properties of an iClone 8 light: active, multiplier, color, range, shadows, tube and rectangle shape, spot beam, transmission, IES and rectangle texture. Time-based values are set at the current time.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "active": {"type": "boolean"}, "multiplier": {"type": "number"}, "color": {"type": "object", "properties": {"r": {"type": "number"}, "g": {"type": "number"}, "b": {"type": "number"}}}, "range": {"type": "number"}, "inverse_square": {"type": "boolean"}, "cast_shadow": {"type": "boolean"}, "rectangle_shape": {"type": "boolean"}, "tube_shape": {"type": "boolean"}, "tube_length": {"type": "number"}, "tube_radius": {"type": "number"}, "tube_soft_radius": {"type": "number"}, "rect_width": {"type": "number"}, "rect_height": {"type": "number"}, "spot_angle": {"type": "number"}, "spot_falloff": {"type": "number"}, "spot_attenuation": {"type": "number"}, "transmission": {"type": "boolean"}, "shadow_strength": {"type": "number"}, "ies_path": {"type": "string"}, "rect_texture_path": {"type": "string"}, "clear_rect_texture": {"type": "boolean"}}}}

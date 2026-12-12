@@ -1,7 +1,7 @@
 import RLPy
 
 from tools.objects import find_by_name
-from tools.common import current_time, require_success
+from tools.common import current_time, frame_time, require_success
 
 
 def _find(name=None):
@@ -24,6 +24,22 @@ def _transform_control(camera):
     return control
 
 
+_DOF_FIELDS = (("enabled", "Enable"), ("focus", "Focus"), ("range", "Range"), ("near_transition_region", "NearTransitionRegion"), ("far_transition_region", "FarTransitionRegion"), ("near_blur_scale", "NearBlurScale"), ("far_blur_scale", "FarBlurScale"), ("min_blend_distance", "MinBlendDistance"), ("center_color_weight", "CenterColorWeight"), ("edge_decay_power", "EdgeDecayPower"))
+
+
+def _dof_data(camera):
+    data = camera.GetDOFData()
+    if data is None:
+        return None
+    result = {}
+    for key, suffix in _DOF_FIELDS:
+        try:
+            result[key] = getattr(data, "Get" + suffix)()
+        except Exception:
+            result[key] = None
+    return result
+
+
 def get_camera(args):
     camera = _find(args.get("name"))
     time = current_time()
@@ -38,6 +54,10 @@ def get_camera(args):
         "near_clipping_plane": camera.GetNearClippingPlane(),
         "far_clipping_plane": camera.GetFarClippingPlane(),
         "aperture": aperture_data,
+        "perspective": camera.GetProjectMode() if hasattr(camera, "GetProjectMode") else None,
+        "near_clipping_plane_f": camera.GetNearClippingPlaneF() if hasattr(camera, "GetNearClippingPlaneF") else None,
+        "far_clipping_plane_f": camera.GetFarClippingPlaneF() if hasattr(camera, "GetFarClippingPlaneF") else None,
+        "dof": _dof_data(camera),
         "fit_fov_type": camera.GetFitFovType() if hasattr(camera, "GetFitFovType") else None,
         "fit_render_region_type": camera.GetFitRenderRegionType() if hasattr(camera, "GetFitRenderRegionType") else None,
     }
@@ -52,6 +72,12 @@ def set_camera(args):
         require_success(camera.SetNearClippingPlane(args["near_clipping_plane"]), "iClone could not set near clipping plane")
     if "far_clipping_plane" in args:
         require_success(camera.SetFarClippingPlane(args["far_clipping_plane"]), "iClone could not set far clipping plane")
+    if "near_clipping_plane_f" in args:
+        require_success(camera.SetNearClippingPlaneF(float(args["near_clipping_plane_f"])), "iClone could not set near clipping plane")
+    if "far_clipping_plane_f" in args:
+        require_success(camera.SetFarClippingPlaneF(float(args["far_clipping_plane_f"])), "iClone could not set far clipping plane")
+    if "perspective" in args:
+        require_success(camera.SetProjectMode(bool(args["perspective"])), "iClone could not set the projection mode")
     return get_camera({"name": camera.GetName()})
 
 
@@ -96,26 +122,69 @@ def set_camera_transform(args):
 
 def set_camera_focal_key(args):
     camera = _find(args.get("name"))
-    result = camera.SetFocalLength(RLPy.RGlobal.GetTime(), float(args["focal_length"]))
+    result = camera.SetFocalLength(frame_time(args.get("frame")), float(args["focal_length"]))
     if result != RLPy.RStatus.Success:
         raise RuntimeError("iClone could not set camera focal length")
     return get_camera({"name": camera.GetName()})
 
 
 def set_camera_dof(args):
+    """Add a depth-of-field key at the current time; unspecified fields keep the camera's current values."""
     camera = _find(args.get("name"))
     data = RLPy.RCameraDofData()
-    data.SetEnable(bool(args.get("enabled", True)))
-    data.SetFocus(float(args.get("focus", 200)))
-    data.SetRange(float(args.get("range", 100)))
+    current = camera.GetDOFData()
+    defaults = {"enabled": True, "focus": 200, "range": 100}
+    for key, suffix in _DOF_FIELDS:
+        if key in args:
+            value = args[key]
+        elif current is not None and getattr(current, "Get" + suffix, None):
+            value = getattr(current, "Get" + suffix)()
+        else:
+            value = defaults.get(key)
+        if value is not None:
+            getattr(data, "Set" + suffix)(bool(value) if key == "enabled" else float(value))
     key = RLPy.RKey()
-    key.SetTime(RLPy.RGlobal.GetTime())
+    key.SetTime(frame_time(args.get("frame")))
     key.SetTransitionType(RLPy.ETransitionType_Linear)
     key.SetTransitionStrength(float(args.get("strength", 50)))
-    result = camera.AddDofKey(key, data)
-    if result != RLPy.RStatus.Success:
-        raise RuntimeError("iClone could not add camera DOF key")
-    return {"status": "ok", "name": camera.GetName(), "enabled": bool(args.get("enabled", True)), "focus": float(args.get("focus", 200)), "range": float(args.get("range", 100))}
+    require_success(camera.AddDofKey(key, data), "iClone could not add camera DOF key")
+    return {"status": "ok", "name": camera.GetName(), "dof": _dof_data(camera), "dof_keys": camera.GetDofKeyCount()}
+
+
+def remove_camera_dof_key(args):
+    camera = _find(args.get("name"))
+    key = RLPy.RKey()
+    key.SetTime(frame_time(args.get("frame")))
+    require_success(camera.RemoveDofKey(key), "iClone could not remove the camera DOF key")
+    return {"status": "ok", "name": camera.GetName(), "dof_keys": camera.GetDofKeyCount()}
+
+
+def remove_camera_focal_key(args):
+    camera = _find(args.get("name"))
+    require_success(camera.RemoveFocalLengthKey(frame_time(args.get("frame"))), "iClone could not remove the focal length key")
+    return {"status": "ok", "name": camera.GetName(), "focal_length_keys": camera.GetFocalLengthKeyCount()}
+
+
+_LOCATIONS = ("Front", "Right", "Top", "Left", "Bottom", "Back", "Face", "All", "Focus", "Home")
+
+
+def set_camera_location(args):
+    """Move a camera to a preset view of the scene (front, right, top, left, bottom, back, face, all, focus, home)."""
+    camera = _find(args.get("name"))
+    location = getattr(RLPy, "ECameraLocationType_" + args["location"].capitalize(), None)
+    if location is None:
+        raise ValueError("location must be one of: %s" % ", ".join(l.lower() for l in _LOCATIONS))
+    camera.SetCameraLocation(location)
+    return {"status": "ok", "name": camera.GetName(), "location": args["location"].lower()}
+
+
+def set_camera_world_view(args):
+    """Place a camera at a world position looking along a view direction with an up vector."""
+    camera = _find(args.get("name"))
+    vec = lambda v, d: RLPy.RVector3(float(v.get("x", d[0])), float(v.get("y", d[1])), float(v.get("z", d[2])))
+    require_success(camera.SetWorldView(vec(args["position"], (0, 0, 0)), vec(args["view"], (0, 1, 0)), vec(args.get("up", {}), (0, 0, 1))), "iClone could not set the camera world view")
+    camera.Update()
+    return {"status": "ok", "name": camera.GetName()}
 
 
 def remove_camera_dof_keys(args):
@@ -169,13 +238,20 @@ def set_camera_look_at(args):
 
 
 def register(registry):
-    registry["get_camera"] = {"handler": get_camera, "main_thread": True, "description": "Lit les paramètres de la caméra active ou nommée.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}}}
-    registry["get_camera_capabilities"] = {"handler": get_camera_capabilities, "main_thread": True, "description": "Diagnostique les capacités d’une caméra iClone 8 avant de l’animer.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}}}
-    registry["set_camera"] = {"handler": set_camera, "main_thread": True, "description": "Modifie focale et plans de clipping d'une caméra.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "focal_length": {"type": "number"}, "near_clipping_plane": {"type": "number"}, "far_clipping_plane": {"type": "number"}}}}
-    registry["set_camera_transform"] = {"handler": set_camera_transform, "main_thread": True, "description": "Anime la position et la rotation d’une vraie caméra de scène.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "position": {"type": "object"}, "rotation_degrees": {"type": "object"}}, "required": ["name"]}}
-    registry["set_camera_focal_key"] = {"handler": set_camera_focal_key, "main_thread": True, "description": "Pose une clé de focale à la frame courante.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "focal_length": {"type": "number"}}, "required": ["focal_length"]}}
-    registry["set_camera_dof"] = {"handler": set_camera_dof, "main_thread": True, "description": "Pose une clé de profondeur de champ avec focus et portée.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "enabled": {"type": "boolean"}, "focus": {"type": "number"}, "range": {"type": "number"}, "strength": {"type": "number"}}, "required": []}}
-    registry["remove_camera_dof_keys"] = {"handler": remove_camera_dof_keys, "main_thread": True, "description": "Supprime toutes les clés de profondeur de champ de la caméra.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}}}
-    registry["remove_camera_focal_keys"] = {"handler": remove_camera_focal_keys, "main_thread": True, "description": "Supprime toutes les clés de focale de la caméra.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}}}
-    registry["set_current_camera"] = {"handler": set_current_camera, "main_thread": True, "description": "Active une caméra de scène pour le viewport et le rendu.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}}
-    registry["set_camera_look_at"] = {"handler": set_camera_look_at, "main_thread": True, "description": "Oriente une caméra vers un objet à la frame courante en créant des clés de rotation.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "target_name": {"type": "string"}}, "required": ["target_name"]}}
+    name = {"type": "string", "description": "Camera name (default: current camera)"}
+    frame = {"type": "integer", "description": "Frame index (default: current time)"}
+    xyz = {"type": "object", "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "z": {"type": "number"}}}
+    registry["get_camera"] = {"handler": get_camera, "main_thread": True, "description": "Read the parameters of the current or a named camera: focal length, field of view, clipping planes, projection mode, aperture and depth of field.", "inputSchema": {"type": "object", "properties": {"name": name}}}
+    registry["get_camera_capabilities"] = {"handler": get_camera_capabilities, "main_thread": True, "description": "Check what an iClone 8 camera supports before animating it: transform control, DOF, key counts, look-at mode.", "inputSchema": {"type": "object", "properties": {"name": name}}}
+    registry["set_camera"] = {"handler": set_camera, "main_thread": True, "description": "Change focal length (current time), clipping planes (integer or float) and projection mode of a camera.", "inputSchema": {"type": "object", "properties": {"name": name, "focal_length": {"type": "number"}, "near_clipping_plane": {"type": "number"}, "far_clipping_plane": {"type": "number"}, "near_clipping_plane_f": {"type": "number"}, "far_clipping_plane_f": {"type": "number"}, "perspective": {"type": "boolean", "description": "true perspective, false orthographic"}}}}
+    registry["set_camera_transform"] = {"handler": set_camera_transform, "main_thread": True, "description": "Set the position and rotation of a real scene camera at the current time.", "inputSchema": {"type": "object", "properties": {"name": name, "position": xyz, "rotation_degrees": xyz}, "required": ["name"]}}
+    registry["set_camera_focal_key"] = {"handler": set_camera_focal_key, "main_thread": True, "description": "Add a focal length key at a frame (default current).", "inputSchema": {"type": "object", "properties": {"name": name, "focal_length": {"type": "number"}, "frame": frame}, "required": ["focal_length"]}}
+    registry["set_camera_dof"] = {"handler": set_camera_dof, "main_thread": True, "description": "Add a depth-of-field key with focus, range, transition regions, blur scales, blend distance, center color weight and edge decay. Unspecified fields keep the current values.", "inputSchema": {"type": "object", "properties": {"name": name, "frame": frame, "enabled": {"type": "boolean"}, "focus": {"type": "number"}, "range": {"type": "number"}, "near_transition_region": {"type": "number"}, "far_transition_region": {"type": "number"}, "near_blur_scale": {"type": "number"}, "far_blur_scale": {"type": "number"}, "min_blend_distance": {"type": "number"}, "center_color_weight": {"type": "number"}, "edge_decay_power": {"type": "number"}, "strength": {"type": "number", "description": "Key transition strength (default 50)"}}}}
+    registry["remove_camera_dof_key"] = {"handler": remove_camera_dof_key, "main_thread": True, "description": "Remove the depth-of-field key at a frame (default current).", "inputSchema": {"type": "object", "properties": {"name": name, "frame": frame}}}
+    registry["remove_camera_focal_key"] = {"handler": remove_camera_focal_key, "main_thread": True, "description": "Remove the focal length key at a frame (default current).", "inputSchema": {"type": "object", "properties": {"name": name, "frame": frame}}}
+    registry["remove_camera_dof_keys"] = {"handler": remove_camera_dof_keys, "main_thread": True, "description": "Remove all depth-of-field keys of the camera.", "inputSchema": {"type": "object", "properties": {"name": name}}}
+    registry["remove_camera_focal_keys"] = {"handler": remove_camera_focal_keys, "main_thread": True, "description": "Remove all focal length keys of the camera.", "inputSchema": {"type": "object", "properties": {"name": name}}}
+    registry["set_current_camera"] = {"handler": set_current_camera, "main_thread": True, "description": "Activate a scene camera for the viewport and rendering.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}}
+    registry["set_camera_look_at"] = {"handler": set_camera_look_at, "main_thread": True, "description": "Aim a camera at an object at the current frame by creating rotation keys.", "inputSchema": {"type": "object", "properties": {"name": name, "target_name": {"type": "string"}}, "required": ["target_name"]}}
+    registry["set_camera_location"] = {"handler": set_camera_location, "main_thread": True, "description": "Move a camera to a preset view: front, right, top, left, bottom, back, face, all, focus or home.", "inputSchema": {"type": "object", "properties": {"name": name, "location": {"type": "string", "enum": [l.lower() for l in _LOCATIONS]}}, "required": ["location"]}}
+    registry["set_camera_world_view"] = {"handler": set_camera_world_view, "main_thread": True, "description": "Place a camera at a world position with a view direction and up vector.", "inputSchema": {"type": "object", "properties": {"name": name, "position": xyz, "view": xyz, "up": xyz}, "required": ["position", "view"]}}

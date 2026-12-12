@@ -1,7 +1,5 @@
 # mc-iclone8-mcp
 
-[Français](README.fr.md)
-
 A local MCP server for controlling iClone 8 through its official Python API.
 
 The iClone plugin provides a small start/stop window. The MCP endpoint is local
@@ -62,12 +60,10 @@ The reusable expert skill is available in
 [`skills/iclone8-mcp`](skills/iclone8-mcp).
 
 Prompts with scene prerequisites are available in
-[`docs/usage-examples.en.md`](docs/usage-examples.en.md) and
-[`docs/exemples-utilisation.fr.md`](docs/exemples-utilisation.fr.md).
+[`docs/usage-examples.en.md`](docs/usage-examples.en.md).
 
 Detailed setup instructions for Claude Code, Pi coding agent, OpenClaw, Hermes,
-and VS Code are available in [`docs/agent-configs.en.md`](docs/agent-configs.en.md)
-and [`docs/agent-configs.fr.md`](docs/agent-configs.fr.md).
+and VS Code are available in [`docs/agent-configs.en.md`](docs/agent-configs.en.md).
 
 ## Updating the plugin and clients
 
@@ -92,39 +88,54 @@ installed iClone build before using them on an important scene.
 
 ## Available capabilities
 
-The current development line adds the documented iClone 8 camera, material,
-light, facial/viseme, content-browser, import, export, and thumbnail operations
-to the previous `v0.1.1` baseline. The source registry currently defines 90 MCP
-tools; experimental operations must still be checked against the installed
-iClone build after restarting the plugin.
+The registry defines 268 MCP tools covering the iClone 8 Python API as documented on
+the [Reallusion wiki](https://wiki.reallusion.com/IC8_Python_API:Modules) (revision of
+2026-10-21). Every RLPy class and method name the tools use is checked offline
+against the `RLPy.py` shipped in the installed iClone (`tests/test_registry.py`), but
+many operations have not yet been exercised in a running iClone: check new
+operations on a scratch scene first.
 
-| Category | Tools | What they do |
-| --- | --- | --- |
-| Diagnostics | `ping_iclone`, `get_api_version`, `get_runtime_diagnostics`, `get_application_info`, `list_content_folders`, `list_content_files` | Check connectivity, iClone 8 version/paths, and browse Smart Content folders/files. |
-| Scene and objects | `list_objects`, `get_selection`, `select_object`, `set_visibility`, `delete_object`, `clone_object`, `link_object`, `unlink_object`, `align_object`, `set_static` | Inspect, select, show/hide, delete, clone, link, unlink, and align objects. |
-| Projects and assets | `create_primitive`, `save_project`, `get_project_info`, `import_asset`, `load_object`, `load_alembic`, `load_motion`, `preload_motion`, `load_substance_painter_textures`, `export_fbx`, `export_obj`, `export_glb`, `save_thumbnail` | Create primitives, import objects/Alembic, load motions, apply textures, save projects, extract thumbnails, and export FBX/OBJ/GLB. OBJ/GLB/Alembic are experimental; OBJ is documented mainly for CC3. |
-| Transforms | `get_transform`, `get_object_bounds`, `set_transform`, `delete_transform_key`, `move_transform_key`, `set_transform_key_transition`, `clear_transform_keys` | Read world-space bounds, position, rotation, scale, and animation keys. |
-| Paths | `list_paths`, `get_path_info`, `follow_path`, `release_path`, `set_path_position`, `set_path_offset`, `clear_path_keys` | Inspect and control an existing iClone path. Path creation and curve-point editing are not exposed by the public Python API. |
-| Timeline | `get_timeline`, `set_timeline`, `play_timeline`, `pause_timeline`, `stop_timeline`, `clear_scene_animations` | Control playback, the playhead, and scene-animation removal. |
-| Cameras | `get_camera`, `get_camera_capabilities`, `set_camera`, `set_camera_transform`, `set_camera_focal_key`, `set_camera_dof`, `remove_camera_dof_keys`, `remove_camera_focal_keys`, `set_current_camera`, `set_camera_look_at` | Inspect and animate cameras, set focal length, clipping, depth of field, the active camera, and object tracking. |
-| Materials | `get_materials`, `set_material_color`, `set_material_color_channel`, `set_material_texture`, `set_texture_weight`, `set_uv_data`, `load_video_texture`, `set_material_value`, `set_material_attribute` | Inspect materials, animate color channels/UVs/texture weights, load video textures, and change documented tessellation attributes. |
-| Lights | `get_light`, `set_light` | Inspect and change activation, color, intensity, range, shadows, spot beam, IES, and rectangular/tube light settings. |
-| Avatars | `get_avatar_info`, `get_avatar_capabilities`, `get_skin_bones`, `get_animation_clips`, `set_clip_speed`, `set_clip_loop_count` | Inspect avatars, bones, components, and clips, then set clip speed and looping. |
-| Morphs | `list_morphs`, `get_morph_weight`, `set_morph_weight` | List, read, and animate morph weights on compatible props and avatars. |
-| Face and voice | `get_face_info`, `set_auto_blink`, `set_face_expressiveness`, `add_expression_keys`, `get_viseme_info`, `add_viseme_key`, `load_vocal` | Inspect and key documented facial expressions/visemes and load vocal audio; these APIs are experimental and may be limited by the iClone build. |
-| Rendering | `get_render_settings`, `render_video` | Read the output resolution and start video rendering after explicit confirmation. |
-| Mocap and networking | `get_mocap_status`, `get_network_capabilities` | Diagnose the mocap manager and native TCP/UDP availability. |
+Destructive or long operations (deleting objects, clips or keys, overwriting files,
+rendering, baking, loading a project, starting mocap) require an explicit `confirm`
+value; the tool's input schema names it.
 
-These tools can be used to:
+| Area (module) | Tools |
+| --- | --- |
+| Connection (`tools/core.py`) | `get_api_version`, `ping_iclone`, `get_runtime_diagnostics` |
+| Application and content folders (`tools/diagnostics.py`) | `get_application_info`, `get_content_roots`, `get_path`, `list_content_folders`, `list_content_files` |
+| Scene and objects (`tools/scene.py`) | `list_objects`, `get_selection`, `get_object_info`, `get_scene_tree`, `select_object`, `set_visibility`, `delete_object`, `clone_object`, `rename_object`, `link_object`, `unlink_object`, `set_object_parent`, `align_object`, `set_static`, `update_object`, `scene_collection` |
+| Props (`tools/props.py`) | `get_prop_info`, `set_prop`, `make_sub_prop`, `replace_prop_mesh`, `accessory_operation`, `unit_wall` |
+| Meshes and mesh tools (`tools/mesh.py`) | `get_mesh_info`, `get_mesh_geometry`, `set_mesh_vertices`, `mesh_selection`, `mesh_operation`, `mesh_subdivision`, `mesh_analyze`, `mesh_repair`, `mesh_bake`, `mesh_preview` |
+| Particles and PopcornFX (`tools/particles.py`) | `get_particle_info`, `set_particle`, `add_popcornfx_attribute_key`, `remove_popcornfx_emit_keys` |
+| Physics (`tools/physics.py`) | `get_physics`, `set_physics`, `physics_weight_map` |
+| Paths (`tools/path.py`) | `list_paths`, `get_path_info`, `follow_path`, `release_path`, `set_path_position`, `set_path_offset`, `clear_path_keys`, `create_path`, `get_path_points`, `set_path`, `edit_path_points`, `merge_paths`, `evaluate_path`, `get_path_follow_state`, `set_path_follow_state` |
+| Transforms (`tools/transform.py`) | `get_transform`, `get_object_bounds`, `set_transform`, `delete_transform_key`, `move_transform_key`, `set_transform_key_transition`, `clear_transform_keys` |
+| Clips and animation controls (`tools/animation.py`) | `get_clip_details`, `set_clip_properties`, `convert_clip_time`, `get_control_keys`, `get_control_value`, `set_control_value`, `set_control_key_value_at`, `set_control_key_transition`, `move_control_keys`, `remove_control_keys`, `optimize_float_keys` |
+| Timeline and time (`tools/timeline.py`) | `get_timeline`, `set_timeline`, `set_timeline_range`, `convert_time`, `play_timeline`, `pause_timeline`, `stop_timeline`, `undo_redo`, `get_motion_settings`, `set_motion_settings`, `clear_scene_animations` |
+| Project, import and export (`tools/project.py`) | `create_primitive`, `save_project`, `load_project`, `import_asset`, `get_project_info`, `load_motion`, `preload_motion`, `load_substance_painter_textures`, `export_fbx`, `export_glb`, `check_export_license`, `export_obj`, `load_object`, `load_alembic`, `save_thumbnail` |
+| More file formats (USD, GoZ, BVH, typed saves) (`tools/file_io.py`) | `export_usd`, `export_gozmesh`, `export_bvh`, `save_file`, `load_fbx`, `load_clothes_from_fbx`, `convert_fbx_to_rlmotion`, `load_facial_profile`, `get_file_tags` |
+| Content Manager search (`tools/content.py`) | `get_search_categories`, `search_content`, `get_search_results`, `get_content_id`, `get_content_path` |
+| Rendering (`tools/render.py`) | `get_render_settings`, `set_render_settings`, `render_output`, `render_video`, `get_realtime_render_options`, `set_realtime_render_options` |
+| Cameras (`tools/camera.py`) | `get_camera`, `get_camera_capabilities`, `set_camera`, `set_camera_transform`, `set_camera_focal_key`, `set_camera_dof`, `remove_camera_dof_key`, `remove_camera_focal_key`, `remove_camera_dof_keys`, `remove_camera_focal_keys`, `set_current_camera`, `set_camera_look_at`, `set_camera_location`, `set_camera_world_view` |
+| Lights (`tools/lights.py`) | `get_light`, `list_lights`, `get_light_avatar`, `save_light_file`, `set_light` |
+| Sky and visual settings (`tools/environment.py`) | `get_environment`, `set_environment`, `save_ibl_image` |
+| Materials (`tools/materials.py`) | `get_materials`, `get_material_details`, `set_material_color`, `set_material_texture`, `set_material_value`, `set_material_color_channel`, `set_texture_weight`, `set_uv_data`, `remove_uv_data_key`, `load_video_texture`, `set_material_attribute`, `set_material_options`, `set_material_image_color`, `get_material_image_color`, `remove_material_texture`, `load_material_file`, `copy_material`, `read_material_image`, `merge_material_uv`, `set_material_wrinkle`, `get_std_materials`, `set_std_material_srgb` |
+| Texture baking (`tools/bake.py`) | `precheck_bake_texture`, `bake_texture` |
+| Avatars (`tools/avatar.py`) | `get_avatar_info`, `get_avatar_capabilities`, `get_skin_bones`, `get_animation_clips`, `set_clip_speed`, `set_clip_loop_count`, `get_avatar_parts`, `get_floor_contact`, `set_floor_contact`, `set_avatar_options`, `convert_avatar`, `replace_avatar_mesh`, `characterize_avatar`, `save_hik_profile`, `load_accessory_with_skin_weights` |
+| Skeleton, HIK, reach, look-at, shaping, cloth (`tools/body.py`) | `get_skeleton_info`, `set_bone_tpose_position`, `edit_body_clips`, `bake_fk_to_ik`, `get_hik_state`, `set_hik_effector`, `add_reach_key`, `remove_reach_key`, `set_reach_offset_key`, `get_look_at_keys`, `add_look_at_key`, `remove_look_at_key`, `get_shaping_morphs`, `set_shaping_morph`, `get_cloth_info`, `set_cloth`, `convert_hair` |
+| Headshot (`tools/headshot.py`) | `create_head_from_photo`, `import_head_from_obj` |
+| Motion Director (`tools/motion_director.py`) | `get_motion_director_status`, `control_motion_director` |
+| Morphs (`tools/morphs.py`) | `list_morphs`, `get_morph_weight`, `set_morph_weight`, `remove_morph_keys`, `create_morph_slider` |
+| Face, visemes, facial profiles (`tools/facial.py`) | `get_face_info`, `set_auto_blink`, `set_face_expressiveness`, `add_expression_keys`, `get_expression_weights`, `get_expression_statuses`, `get_expression_bone_rotation`, `set_face_pose_mode`, `get_face_clips`, `add_face_clip`, `break_face_clip`, `delete_face_clip`, `import_expression`, `get_viseme_info`, `add_viseme_key`, `load_vocal`, `get_viseme_words`, `get_viseme_keys`, `remove_viseme_key`, `set_viseme_options`, `text_to_speech`, `text_to_viseme_data`, `change_talking_style`, `add_viseme_clip`, `add_viseme_clip_with_data`, `remove_viseme_clip`, `get_facial_profile_info`, `save_facial_profile`, `import_facial_morphs` |
+| Motion capture (`tools/mocap.py`) | `get_mocap_status`, `get_network_capabilities`, `get_mocap_device`, `mocap_add_device`, `mocap_remove_device`, `set_mocap_device_avatars`, `mocap_start`, `mocap_stop`, `set_facial_look_at` |
+| Audio, images, video (`tools/media.py`) | `add_audio_to_object`, `load_media`, `get_image_info`, `convert_image`, `list_audio_input_devices` |
+| Viewport labels (`tools/ui.py`) | `set_viewport_labels`, `clear_viewport_labels` |
+| Omniverse (`tools/omniverse.py`) | `omniverse_live_sync`, `omniverse_set_object_sync`, `omniverse_transfer_file` |
+| Building generator (`tools/building.py`) | `list_buildings`, `get_building`, `generate_building`, `building_floor`, `building_update`, `building_wall`, `building_object_info` |
 
-- inspect, select, transform, show, and remove scene objects;
-- create official iClone primitives, import assets, and save projects;
-- control the timeline, cameras, and lights;
-- inspect and change materials, colors, texture maps, opacity, glossiness, and self-illumination;
-- inspect avatar components, skin bones, animation clips, loop counts, and morphs;
-- load or pre-load motions, apply Substance Painter texture folders, and export a single object as FBX;
-- inspect the current render size and start a render only after explicit confirmation;
-- inspect iClone mocap state and native TCP/UDP availability without opening external connections.
+Not exposed on purpose: raw TCP/UDP sockets, modal dialogs and widgets (they would
+block iClone's main thread), event callbacks, plugin-internal value containers, and
+audio recording from the microphone.
 
 The plugin targets iClone 8 exclusively through its official Python API.
 
@@ -160,6 +171,14 @@ same frames as the subject, with a consistent relative offset.”
 ```powershell
 python -m compileall -q .
 python -m unittest discover -s tests -v
+```
+
+`tests/test_registry.py` also checks every RLPy name the tools use against the
+installed iClone's `Bin64\RLPy.py` (set `ICLONE_RLPY` if iClone is elsewhere).
+After adding or changing tools, regenerate the skill's tool catalog:
+
+```powershell
+python scripts/tool_catalog.py
 ```
 
 The main technical reference is the official [iClone 8 Python API

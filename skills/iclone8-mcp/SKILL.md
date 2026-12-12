@@ -22,20 +22,59 @@ Use this skill to turn a 3D objective into a deliberate iClone 8 operation. The 
 
 ## Tool selection map
 
-- Diagnostics: `ping_iclone`, `get_api_version`, `get_runtime_diagnostics`, `get_application_info`, `list_content_folders`, `list_content_files`.
-- Scene: `list_objects`, `get_selection`, `select_object`, `set_visibility`, `delete_object`, `clone_object`, `link_object`, `unlink_object`, `align_object`, `set_static`.
-- Creation and files: `create_primitive`, `save_project`, `get_project_info`, `import_asset`, `load_object`, `load_alembic`, `load_motion`, `preload_motion`, `load_substance_painter_textures`, `export_fbx`, `export_obj`, `export_glb`, `save_thumbnail`.
-- Object animation and geometry: `get_transform`, `get_object_bounds`, `set_transform`, `delete_transform_key`, `move_transform_key`, `set_transform_key_transition`, `clear_transform_keys`.
-- Paths: `list_paths`, `get_path_info`, `follow_path`, `release_path`, `set_path_position`, `set_path_offset`, `clear_path_keys`. Use an existing iClone path; the public Python API does not expose reliable path creation or curve-point editing.
-- Timeline: `get_timeline`, `set_timeline`, `play_timeline`, `pause_timeline`, `stop_timeline`, `clear_scene_animations`.
-- Cameras: `get_camera`, `get_camera_capabilities`, `set_camera`, `set_camera_transform`, `set_camera_focal_key`, `set_camera_dof`, `remove_camera_dof_keys`, `remove_camera_focal_keys`, `set_current_camera`, `set_camera_look_at`.
-- Materials: `get_materials`, `set_material_color`, `set_material_color_channel`, `set_material_texture`, `set_texture_weight`, `set_uv_data`, `load_video_texture`, `set_material_value`, `set_material_attribute`.
-- Lights: `get_light`, `set_light` for color, intensity, range, shadows, spot beam, IES, rectangle and tube settings.
-- Face and voice: `get_face_info`, `set_auto_blink`, `set_face_expressiveness`, `add_expression_keys`, `get_viseme_info`, `add_viseme_key`, `load_vocal` (experimental).
-- Avatars: `get_avatar_info`, `get_avatar_capabilities`, `get_skin_bones`, `get_animation_clips`, `set_clip_speed`, `set_clip_loop_count`.
-- Morphs: `list_morphs`, `get_morph_weight`, `set_morph_weight`.
-- Rendering: `get_render_settings`, `render_video`.
-- Mocap/network diagnostics: `get_mocap_status`, `get_network_capabilities`.
+The server exposes 268 tools. The full list, with arguments and the exact `confirm`
+value of every destructive tool, is in [references/tools.md](references/tools.md)
+(generated from the registry): read it, or grep it for a keyword, before choosing a
+tool you have not used yet. In clients that defer MCP tools, search for the tool name
+you found there.
+
+| Task | Start with | Module |
+| --- | --- | --- |
+| Is iClone there, what version, where is content | `ping_iclone`, `get_application_info`, `get_content_roots`, `list_content_folders` | core, diagnostics |
+| What is in the scene | `list_objects`, `get_scene_tree`, `get_object_info`, `get_selection` | scene |
+| Select, hide, rename, parent, link, delete objects | `select_object`, `set_visibility`, `rename_object`, `set_object_parent`, `link_object`, `delete_object` | scene |
+| Props, accessories, unit objects | `get_prop_info`, `set_prop`, `make_sub_prop`, `accessory_operation` | props |
+| Mesh data and mesh tools (repair, UV atlas, subdivision, bake) | `get_mesh_info`, `get_mesh_geometry`, `mesh_analyze`, `mesh_repair`, `mesh_subdivision` | mesh |
+| Particles, PopcornFX, physics | `get_particle_info`, `set_particle`, `get_physics`, `set_physics` | particles, physics |
+| Paths (create, edit points, follow) | `create_path`, `edit_path_points`, `follow_path`, `set_path_follow_state` | path |
+| Move/rotate/scale and their keys | `get_transform`, `set_transform`, `move_transform_key`, `set_transform_key_transition` | transform |
+| Any animation control's keys, clips on the timeline | `get_control_keys`, `set_control_value`, `get_clip_details`, `set_clip_properties` | animation |
+| Timeline, play range, time conversion, undo/redo | `get_timeline`, `set_timeline`, `set_timeline_range`, `convert_time`, `undo_redo` | timeline |
+| Load, save, import, export (FBX, GLB, OBJ, USD, BVH, GoZ) | `load_object`, `load_motion`, `load_fbx`, `export_fbx`, `export_glb`, `export_usd`, `save_project` | project, file_io |
+| Find content in the Content Manager | `get_search_categories`, `search_content`, `get_search_results` | content |
+| Render image, sequence, video, audio, AI passes | `get_render_settings`, `set_render_settings`, `render_output` | render |
+| Cameras, lens, DOF, active camera | `get_camera`, `set_camera`, `set_camera_dof`, `set_current_camera`, `set_camera_location` | camera |
+| Lights, sky, IBL, ambient | `list_lights`, `get_light`, `set_light`, `get_environment`, `set_environment` | lights, environment |
+| Materials, textures, shaders, texture bake | `get_materials`, `get_material_details`, `set_material_options`, `set_material_texture`, `bake_texture` | materials, bake |
+| Avatars: info, parts, floor contact, conversion | `get_avatar_info`, `get_avatar_parts`, `set_floor_contact`, `convert_avatar` | avatar |
+| Skeleton, body clips, HIK/IK, reach, look-at, shaping, cloth | `get_skeleton_info`, `edit_body_clips`, `set_hik_effector`, `add_reach_key`, `add_look_at_key`, `set_shaping_morph`, `set_cloth` | body |
+| Morph weights and sliders | `list_morphs`, `set_morph_weight`, `create_morph_slider` | morphs |
+| Face, expressions, visemes, lip-sync, TTS, facial profile | `get_face_info`, `add_expression_keys`, `load_vocal`, `text_to_viseme_data`, `add_viseme_key`, `get_facial_profile_info` | facial |
+| Motion Director, Headshot | `get_motion_director_status`, `create_head_from_photo` | motion_director, headshot |
+| Mocap devices (no hardware is touched without confirm) | `get_mocap_status`, `get_mocap_device`, `mocap_start` | mocap |
+| Audio, images, video in the scene | `add_audio_to_object`, `load_media`, `get_image_info` | media |
+| Labels in the viewport | `set_viewport_labels`, `clear_viewport_labels` | ui |
+| Omniverse live sync and transfer | `omniverse_live_sync`, `omniverse_transfer_file` | omniverse |
+| Building generator | `list_buildings`, `generate_building`, `building_floor`, `building_wall` | building |
+
+## Confirmation values
+
+Destructive or long tools refuse to run without `confirm`. The value is exact and
+listed per tool in references/tools.md (for example `DELETE_OBJECT`,
+`OVERWRITE_FILE` when an output file exists, `RENDER_WITH_CURRENT_SETTINGS`,
+`REPLACE_CURRENT_PROJECT`). Pass it only when the user asked for that destructive
+action in this request; never to get past an error.
+
+## Untested operations
+
+Most tools were written from the API reference and checked offline against the
+installed `RLPy.py`, not in a running iClone. Until a smoke run marks them verified,
+treat as risky: anything that reads values through SWIG out-parameters (path
+`evaluate_path`/`get_path_points`, `get_control_value`, `get_look_at_keys`,
+`get_expression_bone_rotation`), `generate_building` with a style, `export_glb`
+(uses `ExportFbxFile` with a GLB setting), and `set_clip_loop_count` (emulated through
+the clip length). After a call, read the state back; if a tool raises, report the
+exact error and stop the dependent steps.
 
 ## Reliable workflows
 

@@ -1,57 +1,142 @@
 import RLPy
 from tools.objects import find_by_name
-from tools.common import rl_string
+from tools.common import rl_string, require_success
+from tools.scene_util import quat_to_euler, require_confirm, time_arg, transform_dict, vec
 
 
-_TYPES = {
-    "object": RLPy.EObjectType_Object,
-    "avatar": RLPy.EObjectType_Avatar,
-    "prop": RLPy.EObjectType_Prop,
-    "camera": RLPy.EObjectType_Camera,
-    "light": RLPy.EObjectType_Light,
-    "particle": RLPy.EObjectType_Particle,
+# Types searched with RScene.FindObjects(type).
+_TYPES = {"object": RLPy.EObjectType_Object}
+for _key, _name in (("avatar", "Avatar"), ("prop", "Prop"), ("camera", "Camera"), ("light", "Light"),
+                    ("particle", "Particle"), ("path", "Path"), ("hair", "Hair"), ("cloth", "Cloth"),
+                    ("accessory", "Accessory"), ("popcornfx", "PopcornFX"), ("md_prop", "MDProp"),
+                    ("sky", "Sky")):
+    if hasattr(RLPy, "EObjectType_" + _name):
+        _TYPES[_key] = getattr(RLPy, "EObjectType_" + _name)
+# Types with a dedicated RScene getter.
+_GETTERS = {"building": "GetBuildings"}
+_LINK_ALIGN = {
+    "none": "ELinkObjectAlignType__None",
+    "position": "ELinkObjectAlignType_Position",
+    "position_and_rotation": "ELinkObjectAlignType_Position_And_Rotation",
+    "no_offset": "ELinkObjectAlignType_NO_OFFSET",
 }
-if hasattr(RLPy, "EObjectType_Path"):
-    _TYPES["path"] = RLPy.EObjectType_Path
 
 
 def _object_summary(obj):
-    transform = obj.LocalTransform()
-    position = transform.T()
-    return {"id": obj.GetID(), "name": obj.GetName(), "type": rl_string(obj.GetType()), "position": {"x": position.x, "y": position.y, "z": position.z}}
+    position = obj.LocalTransform().T()
+    return {"id": obj.GetID(), "name": obj.GetName(), "type": rl_string(obj.GetType()), "position": vec(position)}
 
 
 def list_objects(args):
     object_type = args.get("type", "object").lower()
-    if object_type not in _TYPES:
+    if object_type in _GETTERS:
+        objects = getattr(RLPy.RScene, _GETTERS[object_type])()
+    elif object_type in _TYPES:
+        parent = args.get("parent_name")
+        if parent:
+            objects = RLPy.RScene.FindChildObjects(find_by_name(parent), _TYPES[object_type], bool(args.get("all_levels", True)))
+        elif args.get("name"):
+            objects = RLPy.RScene.FindObjects(_TYPES[object_type], args["name"])
+        else:
+            objects = RLPy.RScene.FindObjects(_TYPES[object_type])
+    else:
         raise ValueError("Unsupported object type: %s" % object_type)
-    return {"objects": [_object_summary(obj) for obj in RLPy.RScene.FindObjects(_TYPES[object_type])]}
+    return {"objects": [_object_summary(obj) for obj in objects]}
 
 
 def get_selection(_args):
     return {"objects": [_object_summary(obj) for obj in RLPy.RScene.GetSelectedObjects()]}
 
 
+def _resolve(args):
+    """Object from `name`, or from `id` (RScene.QueryObjectByID)."""
+    if args.get("id"):
+        obj = RLPy.RScene.QueryObjectByID(args["id"])
+        if obj is None:
+            raise ValueError("Object not found: %s" % args["id"])
+        return obj
+    return find_by_name(args["name"])
+
+
+def get_object_info(args):
+    """Detailed read-only description of one scene object (found by name or ID)."""
+    obj = _resolve(args)
+    time = time_arg(args)
+    info = _object_summary(obj)
+    info["is_static"] = obj.IsStatic()
+    info["is_selected"] = obj.IsSelected()
+    info["mesh_names"] = list(obj.GetMeshNames())
+    info["local_transform"] = transform_dict(obj.LocalTransform())
+    info["world_transform"] = transform_dict(obj.WorldTransform())
+    parent = obj.GetParent()
+    info["parent"] = parent.GetName() if parent is not None and hasattr(parent, "GetName") else None
+    linked = obj.GetLinkedObject(time)
+    info["linked_object"] = linked.GetName() if linked is not None else None
+    path = obj.GetPath(time)
+    info["path"] = path.GetName() if path is not None else None
+    for flag, method in (("visible", "IsVisible"), ("dummy", "IsDummy")):
+        if hasattr(obj, method):
+            info[flag] = getattr(obj, method)(time) if flag == "visible" else getattr(obj, method)()
+    maximum, center, minimum = RLPy.RVector3(), RLPy.RVector3(), RLPy.RVector3()
+    if obj.GetBounds(maximum, center, minimum) == RLPy.RStatus.Success:
+        info["bounds"] = {"min": vec(minimum), "center": vec(center), "max": vec(maximum)}
+    position, orientation = RLPy.RVector3(), RLPy.RQuaternion()
+    if obj.GetPivot(position, orientation) == RLPy.RStatus.Success:
+        info["pivot"] = {"position": vec(position), "rotation_degrees": quat_to_euler(orientation)}
+    return info
+
+
+def _node_dict(node, depth):
+    item = {"id": node.GetID(), "name": node.GetName()}
+    if hasattr(node, "GetType"):
+        item["type"] = rl_string(node.GetType())
+    if depth > 0:
+        item["children"] = [_node_dict(child, depth - 1) for child in node.GetChildren()]
+    return item
+
+
+def get_scene_tree(args):
+    """Scene hierarchy from the root node (or from `name`), `depth` levels deep."""
+    depth = int(args.get("depth", 3))
+    if args.get("name"):
+        root = find_by_name(args["name"])
+    else:
+        root = RLPy.RScene.GetRootNode()
+    return _node_dict(root, depth)
+
+
 def select_object(args):
-    name = args["name"]
-    obj = find_by_name(name)
-    RLPy.RScene.SelectObject(obj)
-    return {"status": "ok", "name": obj.GetName()}
+    if args.get("clear"):
+        RLPy.RScene.ClearSelectObjects()
+    names = list(args.get("names", []))
+    if args.get("name"):
+        names.append(args["name"])
+    if not names:
+        return {"status": "ok", "selected": []}
+    objects = [find_by_name(name) for name in names]
+    if len(objects) == 1:
+        RLPy.RScene.SelectObject(objects[0])
+    else:
+        require_success(RLPy.RScene.SelectObjects(objects), "iClone could not select the objects")
+    return {"status": "ok", "selected": [obj.GetName() for obj in objects]}
 
 
 def set_visibility(args):
     obj = find_by_name(args["name"])
-    result = obj.SetVisible(RLPy.RGlobal.GetTime(), args["visible"])
-    if result != RLPy.RStatus.Success:
-        raise RuntimeError("iClone could not change visibility")
-    return {"status": "ok", "name": obj.GetName(), "visible": args["visible"]}
+    visible = args["visible"]
+    if args.get("keyed", True):
+        require_success(obj.SetVisible(RLPy.RGlobal.GetTime(), visible), "iClone could not change visibility")
+    elif visible:
+        RLPy.RScene.Show(obj)
+    else:
+        RLPy.RScene.Hide(obj)
+    return {"status": "ok", "name": obj.GetName(), "visible": visible, "keyed": args.get("keyed", True)}
 
 
 def delete_object(args):
+    require_confirm(args, "DELETE_OBJECT")
     obj = find_by_name(args["name"])
-    result = RLPy.RScene.RemoveObject(obj)
-    if result != RLPy.RStatus.Success:
-        raise RuntimeError("iClone could not remove object")
+    require_success(RLPy.RScene.RemoveObject(obj), "iClone could not remove object")
     return {"status": "ok", "name": args["name"]}
 
 
@@ -65,29 +150,43 @@ def clone_object(args):
     return _object_summary(clone)
 
 
+def rename_object(args):
+    obj = find_by_name(args["name"])
+    obj.SetName(args["new_name"])
+    return _object_summary(obj)
+
+
 def link_object(args):
     obj = find_by_name(args["name"])
     target = find_by_name(args["target_name"])
-    alignments = {
-        "none": "ELinkObjectAlignType_None",
-        "position": "ELinkObjectAlignType_Position",
-        "position_and_rotation": "ELinkObjectAlignType_Position_And_Rotation",
-    }
     alignment = args.get("alignment", "position_and_rotation")
-    if alignment not in alignments:
+    if alignment not in _LINK_ALIGN:
         raise ValueError("Unsupported alignment: %s" % alignment)
-    result = obj.LinkTo(target, getattr(RLPy, alignments[alignment]), RLPy.RGlobal.GetTime())
-    if result != RLPy.RStatus.Success:
-        raise RuntimeError("iClone could not link object")
+    result = obj.LinkTo(target, getattr(RLPy, _LINK_ALIGN[alignment]), time_arg(args))
+    require_success(result, "iClone could not link object")
     return {"status": "ok", "name": obj.GetName(), "target": target.GetName(), "alignment": alignment}
 
 
 def unlink_object(args):
     obj = find_by_name(args["name"])
-    result = obj.UnLink(RLPy.RGlobal.GetTime())
-    if result != RLPy.RStatus.Success:
-        raise RuntimeError("iClone could not unlink object")
+    time = time_arg(args)
+    if args.get("remove_key_only"):
+        require_success(obj.RemoveLinkKey(time), "iClone could not remove the link key (object not linked?)")
+    else:
+        require_success(obj.UnLink(time), "iClone could not unlink object")
     return {"status": "ok", "name": obj.GetName()}
+
+
+def set_object_parent(args):
+    """Parent an object under another object or node; no parent_name re-parents it to the scene root."""
+    obj = find_by_name(args["name"])
+    parent = find_by_name(args["parent_name"]) if args.get("parent_name") else RLPy.RScene.GetRootNode()
+    info = RLPy.RAttachInfo()
+    for field, key in (("InheritMove", "inherit_move"), ("InheritRotate", "inherit_rotate"), ("InheritScale", "inherit_scale")):
+        if key in args:
+            setattr(info, field, bool(args[key]))
+    require_success(obj.SetParent(parent, info), "iClone could not change the parent")
+    return {"status": "ok", "name": obj.GetName(), "parent": parent.GetName()}
 
 
 def align_object(args):
@@ -102,9 +201,7 @@ def align_object(args):
     axis = args.get("axis", "rotation")
     if axis not in axes:
         raise ValueError("Unsupported alignment axis: %s" % axis)
-    result = obj.AlignTo(target, getattr(RLPy, axes[axis]), args.get("to_pivot", True))
-    if result != RLPy.RStatus.Success:
-        raise RuntimeError("iClone could not align object")
+    require_success(obj.AlignTo(target, getattr(RLPy, axes[axis]), args.get("to_pivot", True)), "iClone could not align object")
     return {"status": "ok", "name": obj.GetName(), "target": target.GetName(), "axis": axis}
 
 
@@ -116,14 +213,87 @@ def set_static(args):
     return {"status": "ok", "name": obj.GetName(), "static": args["static"]}
 
 
+def update_object(args):
+    """Refresh the transform control of an object or bone from its world transform, then update the scene."""
+    obj = find_by_name(args["name"])
+    if args.get("frame") is None:
+        obj.Update()
+    else:
+        obj.Update(time_arg(args))
+    return {"status": "ok", "name": obj.GetName()}
+
+
+def scene_collection(args):
+    """Create or delete a scene collection, or move objects into one."""
+    action = args["action"]
+    collection = args["collection"]
+    if action == "create":
+        require_success(RLPy.RScene.CreateCollection(collection), "iClone could not create the collection")
+    elif action == "delete":
+        require_confirm(args, "DELETE_COLLECTION")
+        require_success(RLPy.RScene.DeleteCollection(collection), "iClone could not delete the collection")
+    elif action == "move":
+        names = args.get("names") or []
+        if not names:
+            raise ValueError("names is required for action move")
+        objects = [find_by_name(name) for name in names]
+        require_success(RLPy.RScene.MoveToCollection(objects, collection), "iClone could not move the objects")
+    else:
+        raise ValueError("Unsupported action: %s" % action)
+    return {"status": "ok", "action": action, "collection": collection}
+
+
+_NAME = {"type": "string", "description": "Object name."}
+_FRAME = {"type": "integer", "minimum": 0, "description": "Frame index; default is the current time."}
+
+
 def register(registry):
-    registry["list_objects"] = {"handler": list_objects, "main_thread": True, "description": "Liste les objets de la scène iClone 8.", "inputSchema": {"type": "object", "properties": {"type": {"type": "string", "enum": list(_TYPES)}}}}
-    registry["get_selection"] = {"handler": get_selection, "main_thread": True, "description": "Retourne la sélection active dans iClone.", "inputSchema": {"type": "object", "properties": {}}}
-    registry["select_object"] = {"handler": select_object, "main_thread": True, "description": "Sélectionne un objet de la scène par son nom.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}}
-    registry["set_visibility"] = {"handler": set_visibility, "main_thread": True, "description": "Affiche ou masque un objet à l'instant courant.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "visible": {"type": "boolean"}}, "required": ["name", "visible"]}}
-    registry["delete_object"] = {"handler": delete_object, "main_thread": True, "description": "Supprime définitivement un objet de la scène.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}}
-    registry["clone_object"] = {"handler": clone_object, "main_thread": True, "description": "Clone un objet de scène, avec un nouveau nom optionnel.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "new_name": {"type": "string"}}, "required": ["name"]}}
-    registry["link_object"] = {"handler": link_object, "main_thread": True, "description": "Lie un objet à une cible à la frame courante.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "target_name": {"type": "string"}, "alignment": {"type": "string", "enum": ["none", "position", "position_and_rotation"]}}, "required": ["name", "target_name"]}}
-    registry["unlink_object"] = {"handler": unlink_object, "main_thread": True, "description": "Dissocie un objet de sa cible à la frame courante.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}}
-    registry["align_object"] = {"handler": align_object, "main_thread": True, "description": "Aligne un objet sur une cible selon un axe ou sa rotation.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "target_name": {"type": "string"}, "axis": {"type": "string", "enum": ["x", "y", "z", "rotation"]}, "to_pivot": {"type": "boolean"}}, "required": ["name", "target_name"]}}
-    registry["set_static"] = {"handler": set_static, "main_thread": True, "description": "Active ou désactive le statut statique d’un objet.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "static": {"type": "boolean"}}, "required": ["name", "static"]}}
+    def add(name, handler, description, properties, required=()):
+        registry[name] = {"handler": handler, "main_thread": True, "description": description,
+                          "inputSchema": {"type": "object", "properties": properties, "required": list(required)}}
+
+    add("list_objects", list_objects,
+        "List scene objects of one type, optionally filtered by exact name or by parent (children of an object).",
+        {"type": {"type": "string", "enum": list(_TYPES) + list(_GETTERS), "description": "Object type; default object."},
+         "name": {"type": "string", "description": "Only objects with this exact name."},
+         "parent_name": {"type": "string", "description": "Only descendants of this object."},
+         "all_levels": {"type": "boolean", "description": "With parent_name: include all descendants (default true)."}})
+    add("get_selection", get_selection, "Return the objects currently selected in iClone.", {})
+    add("get_object_info", get_object_info,
+        "Describe one object by name or ID: type, parent, link, path, transforms, bounds, pivot, mesh names, visibility, static flag.",
+        {"name": _NAME, "id": {"type": "string", "description": "Object ID (used instead of name)."}, "frame": _FRAME})
+    add("get_scene_tree", get_scene_tree, "Return the scene hierarchy from the root node, or from one object, down to a depth.",
+        {"name": {"type": "string", "description": "Start from this object instead of the root."},
+         "depth": {"type": "integer", "minimum": 0, "description": "Levels below the start node (default 3)."}})
+    add("select_object", select_object, "Select one or several objects by name; clear removes the current selection first.",
+        {"name": _NAME, "names": {"type": "array", "items": {"type": "string"}}, "clear": {"type": "boolean"}})
+    add("set_visibility", set_visibility,
+        "Show or hide an object, as a visibility key at the current time (keyed, default) or immediately without a key.",
+        {"name": _NAME, "visible": {"type": "boolean"}, "keyed": {"type": "boolean", "description": "Default true."}}, ["name", "visible"])
+    add("delete_object", delete_object, "Permanently remove an object from the scene. Destructive.",
+        {"name": _NAME, "confirm": {"type": "string", "enum": ["DELETE_OBJECT"]}}, ["name", "confirm"])
+    add("clone_object", clone_object, "Clone a scene object, with an optional new name.",
+        {"name": _NAME, "new_name": {"type": "string"}}, ["name"])
+    add("rename_object", rename_object, "Rename a scene object.", {"name": _NAME, "new_name": {"type": "string"}}, ["name", "new_name"])
+    add("link_object", link_object, "Link an object to a target object at a frame (default current time).",
+        {"name": _NAME, "target_name": {"type": "string"},
+         "alignment": {"type": "string", "enum": list(_LINK_ALIGN), "description": "Default position_and_rotation."}, "frame": _FRAME},
+        ["name", "target_name"])
+    add("unlink_object", unlink_object, "Unlink an object from its target at a frame, or only remove the link key there.",
+        {"name": _NAME, "frame": _FRAME, "remove_key_only": {"type": "boolean"}}, ["name"])
+    add("set_object_parent", set_object_parent,
+        "Set the parent of an object (scene hierarchy, not a keyed link); without parent_name it moves to the scene root.",
+        {"name": _NAME, "parent_name": {"type": "string"}, "inherit_move": {"type": "boolean"},
+         "inherit_rotate": {"type": "boolean"}, "inherit_scale": {"type": "boolean"}}, ["name"])
+    add("align_object", align_object, "Align an object to a target along an axis or its rotation.",
+        {"name": _NAME, "target_name": {"type": "string"}, "axis": {"type": "string", "enum": ["x", "y", "z", "rotation"]},
+         "to_pivot": {"type": "boolean"}}, ["name", "target_name"])
+    add("set_static", set_static, "Turn the static state of an object on or off.",
+        {"name": _NAME, "static": {"type": "boolean"}}, ["name", "static"])
+    add("update_object", update_object,
+        "Update the Transform control of an object or bone from its current world transform (at a frame, default current).",
+        {"name": _NAME, "frame": _FRAME}, ["name"])
+    add("scene_collection", scene_collection, "Create or delete a scene collection, or move objects into one (delete needs confirm).",
+        {"action": {"type": "string", "enum": ["create", "delete", "move"]}, "collection": {"type": "string"},
+         "names": {"type": "array", "items": {"type": "string"}, "description": "Objects to move (action move)."},
+         "confirm": {"type": "string", "enum": ["DELETE_COLLECTION"]}}, ["action", "collection"])

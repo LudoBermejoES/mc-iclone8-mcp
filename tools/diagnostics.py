@@ -2,60 +2,88 @@ import os
 
 import RLPy
 
+from tools.rl_util import enum_names, enum_value, status_ok
 
-def _call(name, default=None):
+
+def _call(name, *args, default=None):
     method = getattr(RLPy.RApplication, name, None)
     if method is None:
         return default
     try:
-        value = method()
-        return value.ToString() if hasattr(value, "ToString") else str(value)
+        value = method(*args)
     except Exception:
         return default
+    if hasattr(value, "ToString"):
+        return value.ToString()
+    try:
+        return [int(v) for v in value] if not isinstance(value, (str, int, float, bool)) else value
+    except TypeError:
+        return str(value)
 
 
 def _content_parent(args):
-    parent = args.get("parent") or _call("GetDefaultContentFolder")
-    if not parent or not isinstance(parent, str) or not os.path.isdir(parent):
+    """Folder to list: an explicit `parent`, or the default content folder of a template root such as Props."""
+    if args.get("parent"):
+        parent = args["parent"]
+    else:
+        parent = RLPy.RApplication.GetDefaultContentFolder(enum_value("ETemplateRootFolder", args.get("root", "Character")))
+    if not parent or not os.path.isdir(parent):
         raise FileNotFoundError("Content folder not found: %s" % parent)
     return parent
 
 
 def get_application_info(_args):
-    """Return read-only host information, without relying on iClone 7 APIs."""
+    """Return read-only host information: product, API version, paths, trial state."""
     return {
         "application": "iClone",
-        "supported_api": "iClone 8 Python API",
-        "api_version": _call("GetApiVersion"),
         "product_name": _call("GetProductName"),
+        "product_edition": _call("GetProductEdition"),
         "product_version": _call("GetProductVersion"),
+        "api_version": _call("GetApiVersion"),
         "program_path": _call("GetProgramPath"),
         "custom_data_path": _call("GetCustomDataPath"),
-        "custom_content_folder": _call("GetCustomContentFolder"),
-        "default_content_folder": _call("GetDefaultContentFolder"),
+        "template_data_path": _call("GetTemplateDataPath"),
         "default_project_path": _call("GetDefaultProjectPath"),
+        "current_project_path": _call("GetCurrentProjectPath"),
+        "trial_version": RLPy.RGlobal.IsTrialVersion(),
+        "trial_content_mode": RLPy.RGlobal.IsTrialContentMode(),
     }
+
+
+def get_content_roots(args):
+    """Default and custom content folders of one template root, or of every root."""
+    roots = [args["root"]] if args.get("root") else enum_names("ETemplateRootFolder")
+    return {"roots": {r: {"default": _call("GetDefaultContentFolder", enum_value("ETemplateRootFolder", r)), "custom": _call("GetCustomContentFolder", enum_value("ETemplateRootFolder", r))} for r in roots}}
+
+
+def get_path(args):
+    """Resolve one of iClone's well-known paths (EPathType)."""
+    result = RLPy.RGlobal.GetPath(enum_value("EPathType", args["path_type"]), "")
+    if isinstance(result, (tuple, list)):
+        status_ok(result[0], "resolve the path")
+        return {"path_type": args["path_type"], "path": str(result[1])}
+    return {"path_type": args["path_type"], "path": str(result)}
 
 
 def list_content_folders(args):
     parent = _content_parent(args)
-    method = getattr(RLPy.RApplication, "GetContentFoldersInFolder", None)
-    if method is None:
-        raise RuntimeError("GetContentFoldersInFolder is not exposed by this iClone 8 build")
-    values = method(parent)
-    return {"parent": parent, "folders": [str(value) for value in values]}
+    return {"parent": parent, "folders": [str(v) for v in RLPy.RApplication.GetContentFoldersInFolder(parent)]}
 
 
 def list_content_files(args):
     parent = _content_parent(args)
-    method = getattr(RLPy.RApplication, "GetContentFilesInFolder", None)
-    if method is None:
-        raise RuntimeError("GetContentFilesInFolder is not exposed by this iClone 8 build")
-    values = method(parent)
-    return {"parent": parent, "files": [str(value) for value in values]}
+    return {"parent": parent, "files": [str(v) for v in RLPy.RApplication.GetContentFilesInFolder(parent)]}
 
 
 def register(registry):
-    registry["get_application_info"] = {"handler": get_application_info, "main_thread": True, "description": "Retourne les informations de version et de chemins de l'installation iClone 8.", "inputSchema": {"type": "object", "properties": {}}}
-    registry["list_content_folders"] = {"handler": list_content_folders, "main_thread": True, "description": "Liste les sous-dossiers de contenu iClone depuis le Smart Content Manager API.", "inputSchema": {"type": "object", "properties": {"parent": {"type": "string"}}}}
-    registry["list_content_files"] = {"handler": list_content_files, "main_thread": True, "description": "Liste les fichiers de contenu iClone depuis le Smart Content Manager API.", "inputSchema": {"type": "object", "properties": {"parent": {"type": "string"}}}}
+    root = {"type": "string", "enum": enum_names("ETemplateRootFolder"), "description": "Template root folder (Character, Props, Motion...); used when parent is empty."}
+    listing = {"type": "object", "properties": {"parent": {"type": "string", "description": "Folder to list; defaults to the default content folder of root."}, "root": root}}
+
+    def add(name, handler, description, schema):
+        registry[name] = {"handler": handler, "main_thread": True, "description": description, "inputSchema": schema}
+
+    add("get_application_info", get_application_info, "Return the iClone product, API version, install and project paths and trial state.", {"type": "object", "properties": {}})
+    add("get_content_roots", get_content_roots, "Return the default and custom content folders of a template root, or of all of them.", {"type": "object", "properties": {"root": root}})
+    add("get_path", get_path, "Resolve one of iClone's well-known paths (content, temp, resources...).", {"type": "object", "properties": {"path_type": {"type": "string", "enum": enum_names("EPathType")}}, "required": ["path_type"]})
+    add("list_content_folders", list_content_folders, "List the sub-folders of an iClone content folder (Smart Content Manager API).", listing)
+    add("list_content_files", list_content_files, "List the files of an iClone content folder (Smart Content Manager API).", listing)

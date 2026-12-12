@@ -3,6 +3,7 @@ import os
 import RLPy
 
 from tools.objects import find_by_name
+from tools.rl_util import CONFIRM_PROP, check_output, enum_names, enum_value, flags, status_ok
 
 
 _PRIMITIVES = {
@@ -53,9 +54,23 @@ def create_primitive(args):
 
 
 def save_project(args):
-    path = args.get("path")
-    result = RLPy.RFileIO.SaveProject(path) if path else RLPy.RFileIO.SaveProject()
-    return {"status": "ok" if result == RLPy.RStatus.Success else "failed", "path": path}
+    path = args.get("path") or RLPy.RApplication.GetCurrentProjectPath()
+    if not path:
+        raise ValueError("path is required: the current project has no file yet")
+    if args.get("path"):
+        check_output(path, args)
+    status_ok(RLPy.RFileIO.SaveProject(path), "save the project")
+    return {"status": "ok", "path": path}
+
+
+def load_project(args):
+    if args.get("confirm") != "REPLACE_CURRENT_PROJECT":
+        raise ValueError("Loading a project discards unsaved changes: set confirm to REPLACE_CURRENT_PROJECT")
+    path = args["path"]
+    if not os.path.isfile(path):
+        raise FileNotFoundError("Project not found: %s" % path)
+    status_ok(RLPy.RFileIO.LoadProject(path), "load the project")
+    return {"status": "ok", "path": path}
 
 
 def import_asset(args):
@@ -68,9 +83,17 @@ def import_asset(args):
 
 def get_project_info(_args):
     fps = RLPy.RGlobal.GetFps()
-    end = RLPy.RGlobal.GetEndTime()
-    end_frame = fps.GetFrameIndex(end)
-    return {"fps": fps.ToFloat(), "end_frame": end_frame, "object_count": len(RLPy.RScene.FindObjects(RLPy.EObjectType_Object))}
+    frame = fps.GetFrameIndex
+    return {
+        "fps": fps.ToFloat(),
+        "current_project_path": RLPy.RApplication.GetCurrentProjectPath(),
+        "project_length_frame": frame(RLPy.RGlobal.GetProjectLength()),
+        "start_frame": frame(RLPy.RGlobal.GetStartTime()),
+        "end_frame": frame(RLPy.RGlobal.GetEndTime()),
+        "preview_start_frame": frame(RLPy.RGlobal.GetPreviewStartTime()),
+        "preview_end_frame": frame(RLPy.RGlobal.GetPreviewEndTime()),
+        "object_count": len(RLPy.RScene.FindObjects(RLPy.EObjectType_Object)),
+    }
 
 
 def load_motion(args):
@@ -90,7 +113,8 @@ def preload_motion(args):
     if not os.path.isfile(path):
         raise FileNotFoundError("Motion file not found: %s" % path)
     obj = find_by_name(args["name"])
-    result = RLPy.RFileIO.PreLoadMotion(path, obj)
+    length = RLPy.RGlobal.GetFps().IndexedFrameTime(args["length_frames"]) if "length_frames" in args else RLPy.RGlobal.GetProjectLength()
+    result = RLPy.RFileIO.PreLoadMotion(path, obj, length)
     if result != RLPy.RStatus.Success:
         raise RuntimeError("iClone could not pre-load the motion")
     return {"status": "ok", "name": obj.GetName(), "path": path}
@@ -110,36 +134,8 @@ def load_substance_painter_textures(args):
     return {"status": "ok", "name": obj.GetName(), "path": path}
 
 
-def export_fbx(args):
-    path = args["path"]
-    parent = os.path.dirname(os.path.abspath(path))
-    if not os.path.isdir(parent):
-        raise FileNotFoundError("Export folder not found: %s" % parent)
-    obj = find_by_name(args["name"]) if args.get("name") else None
-    if obj is None:
-        selected = RLPy.RScene.GetSelectedObjects()
-        if len(selected) != 1:
-            raise ValueError("name is required unless exactly one object is selected")
-        obj = selected[0]
-    result = RLPy.RFileIO.ExportFbxFile(
-        obj, path,
-        RLPy.EExportFbxOptions__None,
-        RLPy.EExportFbxOptions2__None,
-        RLPy.EExportFbxOptions3__None,
-        RLPy.EExportTextureSize_Original,
-        RLPy.EExportTextureFormat_Default,
-        args.get("include_motion_path", ""),
-    )
-    if result != RLPy.RStatus.Success:
-        raise RuntimeError("iClone could not export FBX (the asset may require an export license)")
-    return {"status": "ok", "name": obj.GetName(), "path": path}
-
-
 def _export_target(args):
-    path = args["path"]
-    parent = os.path.dirname(os.path.abspath(path))
-    if not os.path.isdir(parent):
-        raise FileNotFoundError("Export folder not found: %s" % parent)
+    path = check_output(args["path"], args)
     obj = find_by_name(args["name"]) if args.get("name") else None
     if obj is None:
         selected = RLPy.RScene.GetSelectedObjects()
@@ -149,39 +145,69 @@ def _export_target(args):
     return obj, path
 
 
-def _status_result(result, operation):
-    if result != RLPy.RStatus.Success:
-        raise RuntimeError("iClone could not %s" % operation)
-    return {"status": "ok"}
+def _fbx_setting(setting, args):
+    """Fill an RExportFbxSetting (also the RExportGlbSetting subclass) from tool arguments."""
+    for key, prefix, setter in (("options", "EExportFbxOptions", setting.SetOption), ("options2", "EExportFbxOptions2", setting.SetOption2), ("options3", "EExportFbxOptions3", setting.SetOption3)):
+        if key in args:
+            setter(flags(prefix, args[key]))
+    if "texture_size" in args:
+        setting.SetTextureSize(enum_value("EExportTextureSize", args["texture_size"]))
+    if "texture_format" in args:
+        setting.SetTextureFormat(enum_value("EExportTextureFormat", args["texture_format"]))
+    if "unreal_bone_structure" in args:
+        setting.SetUnrealBoneStructure(enum_value("EUnrealBoneStructure", args["unreal_bone_structure"]))
+    if "include_motion_path" in args:
+        setting.SetIncludeMotionPath(args["include_motion_path"])
+    if "export_level" in args:
+        setting.SetExportLevel(int(args["export_level"]))
+    if "motion_range_frames" in args:
+        first, last = args["motion_range_frames"]
+        setting.SetExportMotionRange(RLPy.RRangePair(int(first), int(last)))
+    for key, method in (
+        ("export_motion", "EnableExportMotion"),
+        ("bake_diffuse_specular_from_shader", "EnableBakeDiffuseSpecularFromShader"),
+        ("bake_diffuse_from_skin_color", "EnableBakeDiffuseFromSkinColor"),
+        ("basic_bind_pose", "EnableBasicBindPose"),
+        ("bake_subdivision", "EnableBakeSubdivision"),
+        ("embed_timecode", "SetEmbedTimecode"),
+    ):
+        if key in args:
+            getattr(setting, method)(bool(args[key]))
+    return setting
+
+
+def _export_with_setting(args, setting, operation):
+    obj, path = _export_target(args)
+    _fbx_setting(setting, args)
+    if not RLPy.RFileIO.IsCompatibleWithExportOption(obj, setting):
+        raise ValueError("These export settings are not compatible with %s" % obj.GetName())
+    status_ok(RLPy.RFileIO.ExportFbxFile(obj, path, setting), operation + " (the asset may require an export license, see check_export_license)")
+    return {"status": "ok", "name": obj.GetName(), "path": path}
+
+
+def export_fbx(args):
+    return _export_with_setting(args, RLPy.RExportFbxSetting(), "export FBX")
+
+
+def export_glb(args):
+    # GLB uses the same ExportFbxFile entry point with an RExportGlbSetting (a subclass of RExportFbxSetting).
+    setting = RLPy.RExportGlbSetting()
+    if "mesh_motion_mode" in args:
+        setting.SetMeshMotionMode(enum_value("EExportMeshMotionMode", args["mesh_motion_mode"]))
+    return _export_with_setting(args, setting, "export GLB")
+
+
+def check_export_license(args):
+    obj = find_by_name(args["name"])
+    return {"name": obj.GetName(), "has_export_license": bool(RLPy.RFileIO.CheckExportFbxHasLicense(obj))}
 
 
 def export_obj(args):
     obj, path = _export_target(args)
-    method = getattr(RLPy.RFileIO, "ExportObjFile", None)
-    if method is None:
-        raise RuntimeError("ExportObjFile is not exposed by this iClone 8 build")
-    option_name = args.get("option", "EExportObjOptions_None")
-    option = getattr(RLPy, option_name, None)
-    if option is None:
-        raise ValueError("Unknown OBJ export option: %s" % option_name)
-    result = method(obj, path, option)
-    response = _status_result(result, "export OBJ")
-    response.update({"name": obj.GetName(), "path": path, "experimental": True, "limitation": "The official API documents this operation for Character Creator 3; verify behavior in iClone 8."})
-    return response
-
-
-def export_glb(args):
-    obj, path = _export_target(args)
-    method = getattr(RLPy.RFileIO, "ExportGlbFile", None)
-    setting_type = getattr(RLPy, "RExportGlbSetting", None)
-    if method is None or setting_type is None:
-        raise RuntimeError("GLB export is not exposed by this iClone 8 build")
-    setting = setting_type()
-    option = args.get("option", "")
-    result = method(obj, path, setting, option)
-    response = _status_result(result, "export GLB")
-    response.update({"name": obj.GetName(), "path": path, "experimental": True})
-    return response
+    option = flags("EExport3DFileOption", args.get("options"))
+    pose = args.get("pose_path", "")
+    status_ok(RLPy.RFileIO.ExportObjFile(obj, path, option, pose), "export OBJ")
+    return {"status": "ok", "name": obj.GetName(), "path": path, "note": "The official API documents OBJ export for Character Creator; verify the result in iClone 8."}
 
 
 def load_object(args):
@@ -211,7 +237,7 @@ def load_alembic(args):
     method = getattr(RLPy.RFileIO, "LoadAlembicFile", None)
     if method is None:
         raise RuntimeError("LoadAlembicFile is not exposed by this iClone 8 build")
-    response = _status_result(method(selected[0], path, axis), "load Alembic")
+    response = status_ok(method(selected[0], path, axis), "load Alembic")
     response.update({"name": selected[0].GetName(), "path": path, "experimental": True})
     return response
 
@@ -221,28 +247,64 @@ def save_thumbnail(args):
     destination = args["destination"]
     if not os.path.isfile(source):
         raise FileNotFoundError("iClone file not found: %s" % source)
-    parent = os.path.dirname(os.path.abspath(destination))
-    if not os.path.isdir(parent):
-        raise FileNotFoundError("Thumbnail folder not found: %s" % parent)
+    check_output(destination, args)
     method = getattr(RLPy.RFileIO, "SaveThumbnailToFile", None)
     if method is None:
         raise RuntimeError("SaveThumbnailToFile is not exposed by this iClone 8 build")
-    response = _status_result(method(source, destination), "save thumbnail")
+    response = status_ok(method(source, destination), "save thumbnail")
     response.update({"source": source, "destination": destination})
     return response
 
 
+def _obj_schema(properties, required=None):
+    schema = {"type": "object", "properties": properties}
+    if required:
+        schema["required"] = required
+    return schema
+
+
+_NAME = {"type": "string", "description": "Object name; optional when exactly one object is selected."}
+_STR_LIST = lambda prefix, text: {"type": "array", "items": {"type": "string", "enum": enum_names(prefix)}, "description": text}
+_FBX_PROPS = lambda: {
+    "name": _NAME,
+    "path": {"type": "string", "description": "Output file path (its folder must exist)."},
+    "confirm": CONFIRM_PROP,
+    "options": _STR_LIST("EExportFbxOptions", "EExportFbxOptions flags (names without the prefix)."),
+    "options2": _STR_LIST("EExportFbxOptions2", "EExportFbxOptions2 flags (axis, bone renaming, Unity/Unreal presets...)."),
+    "options3": _STR_LIST("EExportFbxOptions3", "EExportFbxOptions3 flags."),
+    "texture_size": {"type": "string", "enum": enum_names("EExportTextureSize")},
+    "texture_format": {"type": "string", "enum": enum_names("EExportTextureFormat")},
+    "unreal_bone_structure": {"type": "string", "enum": enum_names("EUnrealBoneStructure")},
+    "include_motion_path": {"type": "string", "description": "Path of a motion file to include."},
+    "export_motion": {"type": "boolean"},
+    "motion_range_frames": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2, "description": "[first, last] frame of the exported motion."},
+    "bake_diffuse_specular_from_shader": {"type": "boolean"},
+    "bake_diffuse_from_skin_color": {"type": "boolean"},
+    "basic_bind_pose": {"type": "boolean"},
+    "bake_subdivision": {"type": "boolean"},
+    "embed_timecode": {"type": "boolean"},
+    "export_level": {"type": "integer"},
+}
+
+
 def register(registry):
-    registry["create_primitive"] = {"handler": create_primitive, "main_thread": True, "description": "Crée une primitive à partir des assets officiels iClone (Box, Ball, Cone, Cylinder, Floor, Torus).", "inputSchema": {"type": "object", "properties": {"type": {"type": "string", "enum": list(_PRIMITIVES)}, "name": {"type": "string"}, "position": {"type": "object"}, "scale": {"type": "object"}}}}
-    registry["save_project"] = {"handler": save_project, "main_thread": True, "description": "Sauvegarde le projet iClone actuel.", "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}}}
-    registry["import_asset"] = {"handler": import_asset, "main_thread": True, "description": "Importe un fichier pris en charge par iClone (.iProp, .iAvatar, .fbx, etc.).", "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}}
-    registry["get_project_info"] = {"handler": get_project_info, "main_thread": True, "description": "Retourne les informations du projet courant.", "inputSchema": {"type": "object", "properties": {}}}
-    registry["load_motion"] = {"handler": load_motion, "main_thread": True, "description": "Charge un fichier de motion iClone sur un avatar ou prop à une frame donnée.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "path": {"type": "string"}, "start_frame": {"type": "integer", "minimum": 0}}, "required": ["name", "path"]}}
-    registry["preload_motion"] = {"handler": preload_motion, "main_thread": True, "description": "Précharge un fichier de motion pour accélérer son application ultérieure à un avatar ou prop.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "path": {"type": "string"}}, "required": ["name", "path"]}}
-    registry["load_substance_painter_textures"] = {"handler": load_substance_painter_textures, "main_thread": True, "description": "Charge sur un objet les textures exportées depuis Substance Painter, depuis un dossier local.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "path": {"type": "string"}}, "required": ["name", "path"]}}
-    registry["export_fbx"] = {"handler": export_fbx, "main_thread": True, "description": "Exporte un seul objet en FBX avec les réglages iClone documentés.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "path": {"type": "string"}, "include_motion_path": {"type": "string"}}, "required": ["path"]}}
-    registry["export_obj"] = {"handler": export_obj, "main_thread": True, "description": "Exporte un objet en OBJ (API expérimentale, documentée principalement pour Character Creator 3).", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "path": {"type": "string"}, "option": {"type": "string"}}, "required": ["path"]}}
-    registry["export_glb"] = {"handler": export_glb, "main_thread": True, "description": "Exporte un objet en GLB via RExportGlbSetting (API expérimentale).", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "path": {"type": "string"}, "option": {"type": "string"}}, "required": ["path"]}}
-    registry["load_object"] = {"handler": load_object, "main_thread": True, "description": "Charge un objet iClone et retourne l'objet créé (API expérimentale).", "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "record_step": {"type": "boolean"}}, "required": ["path"]}}
-    registry["load_alembic"] = {"handler": load_alembic, "main_thread": True, "description": "Charge une animation Alembic sur l'objet sélectionné (API expérimentale).", "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "up_axis": {"type": "string", "enum": ["ECoordinateAxis_X", "ECoordinateAxis_NegativeX", "ECoordinateAxis_Y", "ECoordinateAxis_NegativeY", "ECoordinateAxis_Z", "ECoordinateAxis_NegativeZ"]}}, "required": ["path"]}}
-    registry["save_thumbnail"] = {"handler": save_thumbnail, "main_thread": True, "description": "Extrait la miniature d'un fichier iClone vers une image.", "inputSchema": {"type": "object", "properties": {"source": {"type": "string"}, "destination": {"type": "string"}}, "required": ["source", "destination"]}}
+    def add(name, handler, description, schema):
+        registry[name] = {"handler": handler, "main_thread": True, "description": description, "inputSchema": schema}
+
+    add("create_primitive", create_primitive, "Create a primitive from the official iClone assets (Box, Ball, Cone, Cylinder, Floor, Torus).", _obj_schema({"type": {"type": "string", "enum": list(_PRIMITIVES)}, "name": {"type": "string"}, "position": {"type": "object"}, "scale": {"type": "object"}}))
+    add("save_project", save_project, "Save the current iClone project, to its own path or to a new one. Overwriting an existing file needs confirm.", _obj_schema({"path": {"type": "string", "description": "Target .iProject path; defaults to the current project path."}, "confirm": CONFIRM_PROP}))
+    add("load_project", load_project, "Load an iClone project file, replacing the current scene. Needs confirm.", _obj_schema({"path": {"type": "string"}, "confirm": {"type": "string", "enum": ["REPLACE_CURRENT_PROJECT"]}}, ["path", "confirm"]))
+    add("import_asset", import_asset, "Import a file supported by iClone (.iProp, .iAvatar, .fbx, etc.).", _obj_schema({"path": {"type": "string"}}, ["path"]))
+    add("get_project_info", get_project_info, "Return the current project: path, FPS, project length, play range, preview range (frames) and object count.", _obj_schema({}))
+    add("load_motion", load_motion, "Load an iClone motion file onto an avatar or prop at a given frame.", _obj_schema({"name": {"type": "string"}, "path": {"type": "string"}, "start_frame": {"type": "integer", "minimum": 0}}, ["name", "path"]))
+    add("preload_motion", preload_motion, "Pre-load a motion file to speed up applying it later to an avatar or prop.", _obj_schema({"name": {"type": "string"}, "path": {"type": "string"}, "length_frames": {"type": "integer", "minimum": 1, "description": "Motion length in frames; defaults to the project length."}}, ["name", "path"]))
+    add("load_substance_painter_textures", load_substance_painter_textures, "Load on an object the textures exported from Substance Painter, from a local folder.", _obj_schema({"name": {"type": "string"}, "path": {"type": "string"}}, ["name", "path"]))
+    add("export_fbx", export_fbx, "Export one object to FBX with the full RExportFbxSetting options (flags, textures, motion, bake, Unreal bone structure).", _obj_schema(_FBX_PROPS(), ["path"]))
+    glb = _FBX_PROPS()
+    glb["mesh_motion_mode"] = {"type": "string", "enum": enum_names("EExportMeshMotionMode")}
+    add("export_glb", export_glb, "Export one object to GLB (RExportGlbSetting through RFileIO.ExportFbxFile); takes the FBX options plus mesh_motion_mode.", _obj_schema(glb, ["path"]))
+    add("check_export_license", check_export_license, "Tell whether FBX/GLB export is licensed for an object.", _obj_schema({"name": {"type": "string"}}, ["name"]))
+    add("export_obj", export_obj, "Export an object to OBJ with EExport3DFileOption flags (documented mainly for Character Creator).", _obj_schema({"name": _NAME, "path": {"type": "string"}, "confirm": CONFIRM_PROP, "options": _STR_LIST("EExport3DFileOption", "EExport3DFileOption flags."), "pose_path": {"type": "string"}}, ["path"]))
+    add("load_object", load_object, "Load an iClone object file and return the created object (experimental).", _obj_schema({"path": {"type": "string"}, "record_step": {"type": "boolean"}}, ["path"]))
+    add("load_alembic", load_alembic, "Load an Alembic animation onto the selected object (experimental).", _obj_schema({"path": {"type": "string"}, "up_axis": {"type": "string", "enum": ["ECoordinateAxis_X", "ECoordinateAxis_NegativeX", "ECoordinateAxis_Y", "ECoordinateAxis_NegativeY", "ECoordinateAxis_Z", "ECoordinateAxis_NegativeZ"]}}, ["path"]))
+    add("save_thumbnail", save_thumbnail, "Extract the thumbnail of an iClone file to an image.", _obj_schema({"source": {"type": "string"}, "destination": {"type": "string"}, "confirm": CONFIRM_PROP}, ["source", "destination"]))
