@@ -57,6 +57,15 @@ you found there.
 | Omniverse live sync and transfer | `omniverse_live_sync`, `omniverse_transfer_file` | omniverse |
 | Building generator | `list_buildings`, `generate_building`, `building_floor`, `building_wall` | building |
 
+## When a tool hangs: dialogs
+
+Some iClone operations open a modal dialog (a bake prompt, FBX import settings, a missing
+file). The tool that opened it does not return, and every other tool waits behind it.
+`get_open_dialogs` and `answer_dialog` keep working while that happens: list the dialog,
+report its title and text, and press `Cancel`/`No`/`Close`. Any other button (OK, Yes,
+Bake) needs `confirm="ANSWER_DIALOG"` and the user's yes. Call `get_open_dialogs` whenever
+a call takes more than about 20 seconds.
+
 ## Confirmation values
 
 Destructive or long tools refuse to run without `confirm`. The value is exact and
