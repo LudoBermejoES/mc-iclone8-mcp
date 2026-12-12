@@ -90,13 +90,11 @@ Dangerous, keep behind the user's yes:
 - `generate_building` crashed iClone (access violation) when called without a style. It
   now refuses unless `confirm="EXPERIMENTAL_MAY_CRASH_ICLONE"` and a complete style
   (name, unit sizes, wall files that exist). Save the project first; it is still unverified.
-- Smoke round 4 crashes, now refused: `get_hik_state` with `reach_keys` and `remove_reach_key`
-  (reading reach keys by index), `set_mocap_device_avatars` / `set_facial_look_at` on a device
-  that is not in iClone's mocap manager, `create_head_from_photo` / `import_head_from_obj`
-  (need `confirm="MAY_CRASH_ICLONE"` after saving). `get_viseme_keys` returns only the count
-  unless `unsafe_read_keys=true`.
-- `optimize_float_keys` crashed iClone (round 2) on a control with no keys; it now refuses
-  under 2 keys. Native key operations on empty or missing data can crash iClone instead of
+- Smoke round 4 crashes: reach and viseme key reads are fixed (round 5 below);
+  `set_mocap_device_avatars` / `set_facial_look_at` refuse devices iClone no longer lists;
+  `create_head_from_photo` / `import_head_from_obj` need `confirm="MAY_CRASH_ICLONE"` after saving.
+- `optimize_float_keys` crashed iClone (round 2 on no keys, round 5 with the range past the last key);
+  it now always refuses. Native key operations on empty or missing data can crash iClone instead of
   raising: read the control's keys (`get_control_keys`) before editing them.
 - `convert_hair` and `convert_fbx_to_rlmotion` can open a modal dialog (missing AutoSkin
   `.rlHair` content; FBX Import Settings) that blocks the plugin until the user closes it.
@@ -187,8 +185,15 @@ Round 5 (2026-12-12, live probes against iClone 8.77; these supersede the older 
   `mesh_selection` setters (always fail, also after Convert to Edit Mode). `make_sub_prop` fails even on a
   2-mesh prop (loading a multi-mesh OBJ asks "break up the meshes into sub-props?", which does the split).
   `load_clothes_from_fbx` stays unverified: a cloth cannot be exported alone to make a test FBX.
-- SWIG vectors: `common.items` copies each element while the vector is alive (an index reference outliving the
-  vector is the likely cause of the r4 reach-key crash).
+- Key vectors (the r4 crashes): `vector[i]` is a reference into the vector and crashed once the vector was freed.
+  `get_viseme_keys` now lists id, weight and time (copies; verified 2 keys at frames 900/918). Reach keys are read
+  in place while the vector is alive: copying an RReachKey crashed iClone again (round 5), and the target object is
+  not read. Verified: `get_hik_state` reach_keys (Target at 1000 ms / 200 ms, Release at 2000 ms) and
+  `remove_reach_key` (one key gone, the other kept), no crash.
+- Mocap: iClone's mocap manager drops a device added from Python as soon as the adding call returns
+  (IsDeviceExist True inside it, False after, even with the reference held); inside that call AddAvatar works.
+  So `mocap_add_device` warns, and `set_mocap_device_avatars` / `set_facial_look_at` / `get_mocap_device` say
+  "not found" with that reason instead of touching a stale device. Devices from the Motion LIVE panel are untested.
 
 Still broken or unknown (round 3 evidence):
 

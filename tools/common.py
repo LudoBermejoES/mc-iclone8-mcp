@@ -51,5 +51,6 @@ def rl_string(value):
 
 def items(vector):
     """Copies of the elements of a SWIG std::vector. Iterating yields bare SwigPyObjects (smoke r3), and vector[i]
-    is a reference into the vector: kept past the vector's life it dangled and crashed iClone (smoke r4)."""
+    is a reference into the vector: kept past the vector's life it dangled and crashed iClone (smoke r4). Copying
+    works for RVisemeKey but crashed iClone for RReachKey (holds an object pointer): read those in place."""
     return [type(vector[i])(vector[i]) for i in range(len(vector))]

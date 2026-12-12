@@ -1,7 +1,7 @@
 """Skeleton, HIK effectors, reach, look-at, shaping morphs, clothes and hair of avatars."""
 import RLPy
 from tools.avatar import _avatar, _add, _t, _S, _N, _I, _B, enum_value, need_confirm, need_skeleton
-from tools.common import frame_time, items, ms_time, require_success, rl_string, time_ms
+from tools.common import frame_time, ms_time, require_success, rl_string, time_ms
 from tools.objects import find_by_name
 
 EFFECTORS = ["Hip", "LeftFoot", "RightFoot", "LeftHand", "RightHand", "LeftKnee", "RightKnee", "LeftElbow", "RightElbow",
@@ -126,12 +126,13 @@ def get_hik_state(args):
             t = enum_value("EHikEffectorType", kind)
             entry[kind.lower()] = {"active": hik.GetActive(eff, t), "locked": hik.GetLock(eff, t)}
         if args.get("reach_keys"):
-            raise RuntimeError("Reading reach keys crashed iClone 8.77 (access violation, smoke run r4): not supported")
+            # Read each key in place while the vector is alive (live check 2026-12-12). Copying a key (RReachKey(k))
+            # and reading through a reference that outlived the vector both crashed iClone; the target is not read.
+            keys = hik.GetReachKeys(eff)
             entry["reach_keys"] = [{
-                "time_ms": time_ms(k.GetTime()), "key_type": rl_string(k.GetKeyType()), "force_reach": k.GetForceReach(),
-                "rotation_active": k.GetRotationActive(), "transition_ms": time_ms(k.GetTransitionRange()),
-                "target": k.GetTargetObject().GetName() if k.GetTargetObject() is not None else None,
-            } for k in items(hik.GetReachKeys(eff))]
+                "time_ms": time_ms(keys[i].GetTime()), "key_type": next((n for n in ("Target", "Lock", "Release") if getattr(RLPy, "ReachKeyType_" + n) == keys[i].GetKeyType()), rl_string(keys[i].GetKeyType())), "force_reach": keys[i].GetForceReach(),
+                "rotation_active": keys[i].GetRotationActive(), "transition_ms": time_ms(keys[i].GetTransitionRange()),
+            } for i in range(len(keys))]
         out[name] = entry
     return {"avatar": avatar.GetName(), "effectors": out}
 
@@ -186,10 +187,10 @@ def remove_reach_key(args):
     if hik is None:
         raise RuntimeError("Avatar has no HIK effector component")
     eff = _eff(args["effector"])
-    raise RuntimeError("Removing a reach key needs reading the keys, which %s" % "crashed iClone 8.77 (smoke run r4): not supported")
-    for key in items(hik.GetReachKeys(eff)):
-        if time_ms(key.GetTime()) == int(args["time_ms"]):
-            require_success(hik.RemoveReachKey(eff, key), "iClone could not remove the reach key")
+    keys = hik.GetReachKeys(eff)  # keep the vector alive while its keys are used (see get_hik_state)
+    for i in range(len(keys)):
+        if time_ms(keys[i].GetTime()) == int(args["time_ms"]):
+            require_success(hik.RemoveReachKey(eff, keys[i]), "iClone could not remove the reach key")
             return {"status": "ok", "avatar": avatar.GetName(), "effector": args["effector"], "time_ms": int(args["time_ms"])}
     raise ValueError("No reach key at time_ms %s" % args["time_ms"])
 

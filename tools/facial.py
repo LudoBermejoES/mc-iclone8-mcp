@@ -235,11 +235,7 @@ def get_viseme_words(args):
 
 def get_viseme_keys(args):
     avatar, viseme = _viseme(args)
-    # Iterating the vector yields bare SwigPyObjects; indexing the same kind of vector (reach keys) crashed
-    # iClone 8.77 in smoke run r4, so only the count is read until a safe way is found.
-    keys_vector = viseme.GetVisemeKeys()
-    if not args.get("unsafe_read_keys"):
-        return {"avatar": avatar.GetName(), "key_count": len(keys_vector), "keys": None, "note": "Key details are not read: indexing these vectors crashed iClone (smoke r4)"}
+    # items() copies each key while the vector is alive (a bare index reference outliving it crashed iClone, r4).
     keys = [{"viseme_id": int(k.GetID()), "weight": k.GetWeight(), "time": _t(k.GetTime())} for k in items(viseme.GetVisemeKeys())]
     return {"avatar": avatar.GetName(), "key_count": len(keys), "keys": keys}
 
@@ -447,7 +443,7 @@ def register(registry):
     add("add_viseme_key", add_viseme_key, "Add a viseme key (RLPy viseme id) at a frame (default current), weight in expressiveness 0-100.", {"viseme_id": {"type": "integer"}, "expressiveness": strength, "frame": frame}, ["viseme_id"])
     add("load_vocal", load_vocal, "Load an audio file and create a viseme clip from it; with text the lip-sync is aligned to that script.", {"audio_path": {"type": "string"}, "clip_name": {"type": "string"}, "start_frame": frame, "text": {"type": "string"}}, ["audio_path"])
     add("get_viseme_words", get_viseme_words, "Read the words (text, start, end) of the viseme clips; clip_index -1 means all.", {"clip_index": {"type": "integer"}})
-    add("get_viseme_keys", get_viseme_keys, "Count the viseme keys. Key details (id, weight, time) are read only with unsafe_read_keys=true: indexing this kind of vector crashed iClone.", {"unsafe_read_keys": {"type": "boolean"}})
+    add("get_viseme_keys", get_viseme_keys, "List the avatar's viseme keys: viseme id, weight and time.", {})
     add("remove_viseme_key", remove_viseme_key, "Remove the viseme key matching an id and frame.", {"viseme_id": {"type": "integer"}, "weight": strength, "frame": frame}, ["viseme_id", "frame"])
     add("set_viseme_options", set_viseme_options, "Set the viseme strength (0-100) and/or mute the audio of viseme clips.", {"strength": strength, "sound_mute": {"type": "boolean"}})
     add("text_to_speech", text_to_speech, "Create speech and visemes from text with iClone's text-to-speech (language us or tw).", {"text": {"type": "string"}, "language": {"type": "string", "enum": ["us", "tw"]}, "volume": strength, "pitch": strength, "speed": strength}, ["text"])
