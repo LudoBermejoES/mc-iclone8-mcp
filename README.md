@@ -23,6 +23,9 @@ back to iClone's main thread before they run.
 3. Open **Plugins → mc-iclone8-mcp → Open MCP server**.
 4. Select **Start**. The status must show `http://127.0.0.1:8766/mcp`.
 
+   With `"autostart": true` in `mcp_config.json` (the default) the server starts by
+   itself when iClone loads the plugin; set it to `false` to start it only by hand.
+
 The server deliberately binds to `127.0.0.1`: it is intended for the computer
 running iClone, not for a network connection.
 

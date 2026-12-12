@@ -143,6 +143,11 @@ def initialize_plugin():
         menu.setObjectName("mc_iclone8_mcp_menu")
     action = menu.addAction("Open MCP server")
     action.triggered.connect(show_dialog)
+    if _config()["server"].get("autostart"):
+        try:
+            print("mc-iclone8-mcp listening on " + start_server())
+        except Exception as error:
+            print("mc-iclone8-mcp autostart failed: %s" % error)
 
 
 def run_script():
