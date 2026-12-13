@@ -354,10 +354,15 @@ iClone's Motion Correction has no Python API; this tool rebuilds it from reach k
 7. Undo: delete the `MC_` prints (`delete_object`, children go with them), and remove the keys with
    `remove_reach_key`, or rerun with `replace`.
 
-The GUI Motion Correction (timeline clip right-click menu, `IC::CMotionCorrectionDlg`) cannot be driven reliably.
-Qt-synthesized clicks never select the clip, so every clip action stays disabled. With real OS input
-(`user32` mouse events) the menu item was enabled in only 1 of 7 right-clicks. Pressing the
-dialog's Correct with no clip context crashed iClone. Do not try it.
+The GUI Motion Correction can be driven, but it is fragile.
+- The route: select the avatar, open the timeline, real Win32 left then right click on the motion clip's item in
+  `qtMainGraphicsView`, trigger "Motion Correction", then a real click on `qtCorrectToolButton`. It needs an OK on
+  "will remove all reach keys" when keys exist.
+- Qt-synthesised clicks do not select the clip.
+- A panel opened with `show()` has no target. Correct then crashes iClone with a null read in ICTimelineUI.dll.
+- It also keys the toes. It pins in-place treadmill slides, with jumps up to 11 cm per frame.
+- Details: Dioramas docs/research/iclone8-animation.md, section 6b. There is no MCP tool for it. Prefer
+  `correct_foot_contacts`.
 
 ## Prompt contract
 
