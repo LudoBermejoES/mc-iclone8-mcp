@@ -107,8 +107,18 @@ def load_fbx(args):
     if not os.path.isfile(path):
         raise FileNotFoundError("FBX file not found: %s" % path)
     option = enum_value("EImportFbxOption", args["import_as"]) if "import_as" in args else RLPy.EImportFbxOption__None
-    status_ok(RLPy.RFileIO.LoadFbxFile(path, option, args.get("fbxkey_path", ""), args.get("nude_template_path", ""), bool(args.get("record_step", True))), "load the FBX")
-    return {"status": "ok", "path": path}
+    # Character Creator 4 opens a modal "Select Characterize Profile" dialog (auto-detected profile, OK/Cancel) while
+    # importing a humanoid; the watcher answers it so the call does not hang (live check 2026-12-13, Dioramas-plx)
+    rule = None
+    if args.get("characterize_dialog"):
+        from tools import dialogs
+        rule = dialogs.auto_answer("Characterize Profile", args["characterize_dialog"])
+    try:
+        status_ok(RLPy.RFileIO.LoadFbxFile(path, option, args.get("fbxkey_path", ""), args.get("nude_template_path", ""), bool(args.get("record_step", True))), "load the FBX")
+    finally:
+        if rule is not None:
+            dialogs.disarm(rule)
+    return {"status": "ok", "path": path, "characterize_dialog_pressed": rule["pressed"] if rule else None}
 
 
 def load_clothes_from_fbx(args):
@@ -185,7 +195,7 @@ def register(registry):
         "motion_plus_options": {"type": "array", "items": {"type": "string", "enum": enum_names("ESaveMotionPlusOption")}},
         "motion_clip_options": {"type": "array", "items": {"type": "string", "enum": enum_names("ESaveMotionClipOption")}},
         "save_timecode": B, "timecode_start_time": {"type": "number"}, "timecode_fps": {"type": "number"}}, ["name", "path", "save_type"])
-    add("load_fbx", load_fbx, "Import an FBX file as a character, humanoid, creature or prop.", {"path": S, "import_as": {"type": "string", "enum": enum_names("EImportFbxOption")}, "fbxkey_path": S, "nude_template_path": S, "record_step": B}, ["path"])
+    add("load_fbx", load_fbx, "Import an FBX file as a character, humanoid, creature or prop.", {"path": S, "import_as": {"type": "string", "enum": enum_names("EImportFbxOption")}, "fbxkey_path": S, "nude_template_path": S, "record_step": B, "characterize_dialog": {"type": "string", "enum": ["OK", "Cancel"], "description": "Character Creator: answer its 'Select Characterize Profile' dialog (OK keeps the auto-detected profile, e.g. Mixamo_ChXXCharacter for Mixamo names). Without it the call waits for a person."}}, ["path"])
     add("load_clothes_from_fbx", load_clothes_from_fbx, "Load clothes from an FBX of clothing fitted to the avatar; reports the meshes that failed. Unverified (no clothing FBX available).", {"name": NAME, "path": S}, ["name", "path"])
     add("convert_fbx_to_rlmotion", convert_fbx_to_rlmotion, "Convert a motion FBX to an iMotion file in a folder. Opens iClone's modal FBX Import Settings dialog (the smoke run left it open on a prop FBX), so it needs confirm OPENS_IMPORT_DIALOG and a character-motion FBX.", {"confirm": {"type": "string", "enum": ["OPENS_IMPORT_DIALOG"]}, "path": S, "output_folder": S, "tpose_path": S, "thumbnail_path": S, "thumbnail_seconds": {"type": "number"}}, ["path", "output_folder", "confirm"])
     add("load_facial_profile", load_facial_profile, "Load a facial profile file onto an avatar. Refused when the avatar has face or viseme clips: iClone would open a modal dialog (bake the clips?) that blocks every tool until the user answers it. confirm=ACCEPT_BAKE_DIALOG overrides, only when the user accepts that dialog.", {"name": NAME, "path": S, "record_step": B, "keep_eye_blink_jaw_open": B, "confirm": {"type": "string", "enum": ["ACCEPT_BAKE_DIALOG"]}}, ["name", "path"])
