@@ -306,6 +306,26 @@ forth.
 4. For morphs, list names and meshes before reading or writing a weight.
 5. Report unavailable components instead of fabricating support.
 
+### Export a motion with Unreal (UE5 Mannequin) bone names (verified 2026-12-13, iClone 8.77)
+
+- The flags that rename the skeleton: `export_fbx` with `options: ["RemoveAllMesh"]`, `options2: ["UnrealPreset",
+  "ResetBoneScale", "UnrealEngine4BoneAxis", "RenameBoneRootToGameType", "UnrealIkBone"]`,
+  `unreal_bone_structure: "UE5_BoneStructure"`, `export_motion: true`, `motion_range_frames: [0, <last>]`.
+  This gives `root`, `pelvis`, `spine_01..05`, `neck_01/02`, `head`, the arm, leg and finger names with the
+  metacarpals, and the `ik_*` bones (3 MB for 4 s). The avatar here was the bundled `Mannequin_Male.ccAvatar`.
+- `UnrealEngine4BoneAxis` is the flag that applies the UE5 profile's renames
+  (`Program/Assets/Share/FbxConverter/UE5 Profile/RL_CC3_Plus.ini`). `UnrealPreset` + `UE5_BoneStructure` without it
+  renamed nothing (101 `CC_Base_*` bones).
+- Never add `RenameBoneOnStd` to it: it strips `CC_Base_` from the leftover bones too, so `CC_Base_Pelvis` becomes
+  `Pelvis` next to the real `pelvis` (Unreal names are case-insensitive).
+- Twist, toe, breast and facial bones keep their `CC_Base_*` names (Unreal skips them on import, with a warning).
+- There is no UEFN choice in the API: `EUnrealBoneStructure` has only UE4 and UE5.
+- The export fps is the project's (60). `RExportFbxSetting.SetExportMotionFps` exists, but `export_fbx` does not
+  expose it yet: resample on import.
+- `root` carries motion (the hips' floor projection, up to 6 cm and a few degrees). `ZeroMotionRoot` did not change
+  that.
+- The clip keeps the avatar's proportions (pelvis 100.7 cm). The Dioramas side fixes both (`dioramas.iclone.fit`).
+
 ## Prompt contract
 
 Rewrite an underspecified user request into this internal structure before calling tools:
