@@ -333,23 +333,30 @@ forth.
 iClone's Motion Correction has no Python API; this tool rebuilds it from reach keys.
 1. Dry run first (no `confirm`): it samples the foot bones per frame and returns the plants per foot (frame ranges,
    pin position, drift in cm). Defaults: `speed_cm_per_frame` 0.6, `height_tolerance_cm` 1.5 (cm, project frames),
-   `transition_frames` 5, offsets 0. Restrict `start_frame`/`end_frame` to the clip.
+   `transition_frames` 8, `reach_offset_frames` 8, `release_offset_frames` -8 (the pin starts 8 frames into the plant
+   and ends 8 before it; offsets 0 with a 5-frame transition snapped the foot by up to +5.2 cm per 30 fps frame).
+   Restrict `start_frame`/`end_frame` to the clip.
 2. `confirm: "CORRECT_FOOT_CONTACTS"` writes, per plant, a `DummyController.iProp` print `MC_<avatar>_<Foot>_<n>`
    (with its six `Dummy_*` children) and a Target (force reach) + Release key pair. It re-samples and returns
    `after_drift_cm` and `residual_cm` per plant. On any failure it removes what it added.
-3. Existing reach keys or `MC_` prints: pass `replace: "REPLACE_REACH_KEYS"` (removed before sampling). Lock keys are
-   refused: they throw the foot.
-4. Measured: in iClone the pinned foot moves 0.00 cm. In the exported FBX (30 fps, bpy) the ankle still drifts
-   0.3-1.7 cm net per plant, against 1.1-7.1 cm before. The swing more than 4 frames from a plant is unchanged
-   (under 0.22 cm); the 5-frame transitions move the foot up to 3.6 cm.
+3. Existing reach keys or `MC_` prints: pass `replace: "REPLACE_REACH_KEYS"` (removed before sampling). It removes
+   EVERY reach key of the chosen feet and every `MC_<avatar>_` print, whatever the frame range, so keys made by hand
+   go too. Lock keys are refused: they throw the foot.
+4. Measured (defaults): in iClone the pinned foot moves 0.00 cm (`after_drift_cm`). The exported FBX (30 fps, bpy)
+   keeps about 1 cm: the net drift per pinned window falls from 0.9-5.6 cm to 0.5-1.0 cm. The largest per-frame
+   speed rise over the original is +0.6-0.9 cm/frame on 01_Basic Walk and +1.2-2.3 cm/frame on a walk. Plants
+   shorter than about 22 frames are skipped after trimming. Check the FBX, not only the tool's numbers.
 5. Limits: toes cannot be pinned (AddReachKey refuses LeftToe/RightToe). An in-place treadmill walk (the foot
-   slides back at walking speed) must not be pinned; the speed threshold leaves it alone. Pin a walk only once its
-   root travels.
-6. Undo: delete the `MC_` prints (`delete_object`, children go with them), and remove the keys with
+   slides back at walking speed) must not be pinned. The threshold leaves it alone: a dry run on raw `Walk_M` found 0
+   plants. Pin a walk only once its root travels.
+6. Export each result to a new file name. `export_fbx` refuses an existing file unless given `OVERWRITE_FILE`, and
+   Windows names are case-insensitive (`bB.fbx` is `bb.fbx`). Check the export's status before measuring: a refused export once left an older FBX to be measured.
+7. Undo: delete the `MC_` prints (`delete_object`, children go with them), and remove the keys with
    `remove_reach_key`, or rerun with `replace`.
 
 The GUI Motion Correction (timeline clip right-click menu, `IC::CMotionCorrectionDlg`) cannot be driven reliably.
-The menu item was enabled only once in seven synthesized right-clicks, even with real OS input. Pressing the
+Qt-synthesized clicks never select the clip, so every clip action stays disabled. With real OS input
+(`user32` mouse events) the menu item was enabled in only 1 of 7 right-clicks. Pressing the
 dialog's Correct with no clip context crashed iClone. Do not try it.
 
 ## Prompt contract

@@ -14,10 +14,11 @@ from tools.common import frame_time, ms_time, require_success, time_ms
 FEET = {"left": "LeftFoot", "right": "RightFoot"}
 CONFIRM = "CORRECT_FOOT_CONTACTS"
 REPLACE = "REPLACE_REACH_KEYS"
-# MotionCorrectionPreset.ini Normal_Standing, feet: Transition 5, ReachOffset 8, ReleaseOffset -8 (frames).
+# MotionCorrectionPreset.ini Normal_Standing, feet: Transition 5, ReachOffset 8, ReleaseOffset -8 (frames). Offsets
+# 8/-8 with an 8-frame transition measured best (2026-12-13): 0/0/5 snapped the foot up to +5.2 cm/frame at 30 fps.
 # Threshold here is our own unit (cm per frame at the project fps), calibrated on 01_Basic Walk and a travelling Walk_M, not iClone's "4".
-DEFAULTS = {"speed_cm_per_frame": 0.6, "height_tolerance_cm": 1.5, "min_frames": 6, "transition_frames": 5,
-            "reach_offset_frames": 0, "release_offset_frames": 0}
+DEFAULTS = {"speed_cm_per_frame": 0.6, "height_tolerance_cm": 1.5, "min_frames": 6, "transition_frames": 8,
+            "reach_offset_frames": 8, "release_offset_frames": -8}
 # The pinned foot bone goes to the dummy's pivot (residual 0.0 cm, Mannequin_Male 2026-12-13; the study's "3.5 cm
 # above the pivot" was the FBX joint, which sits ~5 cm above iClone's bone origin). The tool reports the residual.
 
@@ -227,7 +228,8 @@ def register(registry):
          "Motion Correction for sliding feet, rebuilt from reach keys: finds foot plants (foot bone speed and height per "
          "frame), and with confirm CORRECT_FOOT_CONTACTS pins each with a DummyController prop MC_<avatar>_<effector>_<n> "
          "and Target/Release reach keys. Dry run by default (returns the plants). Refuses Lock keys; existing reach keys "
-         "or MC_ props need replace REPLACE_REACH_KEYS. Units: cm, project frames.",
+         "or MC_ props need replace REPLACE_REACH_KEYS, which removes ALL reach keys of the chosen feet and all MC_<avatar>_ "
+         "props, whatever the frame range. after_drift_cm is measured in iClone; an exported FBX keeps ~1 cm. Units: cm, project frames.",
          _t({"feet": {"type": "string", "enum": ["left", "right", "both"]}, "start_frame": _I, "end_frame": _I, "rotation": {"type": "boolean", "description": "Pin the foot's rotation too (default true, as Normal_Standing)"},
              "speed_cm_per_frame": _N, "height_tolerance_cm": _N, "min_frames": _I, "transition_frames": _I,
              "reach_offset_frames": _I, "release_offset_frames": _I,
