@@ -310,7 +310,8 @@ forth.
 
 - The flags that rename the skeleton: `export_fbx` with `options: ["RemoveAllMesh"]`, `options2: ["UnrealPreset",
   "ResetBoneScale", "UnrealEngine4BoneAxis", "RenameBoneRootToGameType", "UnrealIkBone"]`,
-  `unreal_bone_structure: "UE5_BoneStructure"`, `export_motion: true`, `motion_range_frames: [0, <last>]`.
+  `unreal_bone_structure: "UE5_BoneStructure"`, `export_motion: true`, `motion_range_frames: [0, <last>]`,
+  `export_motion_fps: 30`.
   This gives `root`, `pelvis`, `spine_01..05`, `neck_01/02`, `head`, the arm, leg and finger names with the
   metacarpals, and the `ik_*` bones (3 MB for 4 s). The avatar here was the bundled `Mannequin_Male.ccAvatar`.
 - `UnrealEngine4BoneAxis` is the flag that applies the UE5 profile's renames
@@ -320,8 +321,9 @@ forth.
   `Pelvis` next to the real `pelvis` (Unreal names are case-insensitive).
 - Twist, toe, breast and facial bones keep their `CC_Base_*` names (Unreal skips them on import, with a warning).
 - There is no UEFN choice in the API: `EUnrealBoneStructure` has only UE4 and UE5.
-- The export fps is the project's (60). `RExportFbxSetting.SetExportMotionFps` exists, but `export_fbx` does not
-  expose it yet: resample on import.
+- Without `export_motion_fps` the export fps is the project's (60). `export_motion_fps: 30` sets
+  `RExportFbxSetting.SetExportMotionFps(RLPy.RFps(30.0))`: 01_Talk (frames 0-233) gave a 30 fps FBX with 117 keys over
+  3.87 s, against 234 keys at 60 fps over 3.88 s (bpy, 2026-12-13), and 2.2 MB instead of 3.0 MB.
 - `root` carries motion (the hips' floor projection, up to 6 cm and a few degrees). `ZeroMotionRoot` did not change
   that.
 - The clip keeps the avatar's proportions (pelvis 100.7 cm). The Dioramas side fixes both (`dioramas.iclone.fit`).
