@@ -22,7 +22,7 @@ Use this skill to turn a 3D objective into a deliberate iClone 8 operation. The 
 
 ## Tool selection map
 
-The server exposes 272 tools. The full list, with arguments and the exact `confirm`
+The server exposes 274 tools. The full list, with arguments and the exact `confirm`
 value of every destructive tool, is in [references/tools.md](references/tools.md)
 (generated from the registry): read it, or grep it for a keyword, before choosing a
 tool you have not used yet. In clients that defer MCP tools, search for the tool name
@@ -39,6 +39,7 @@ you found there.
 | Paths (create, edit points, follow) | `create_path`, `edit_path_points`, `follow_path`, `set_path_follow_state` | path |
 | Move/rotate/scale and their keys | `get_transform`, `set_transform`, `move_transform_key`, `set_transform_key_transition` | transform |
 | Any animation control's keys, clips on the timeline | `get_control_keys`, `set_control_value`, `get_clip_details`, `set_clip_properties` | animation |
+| Per-bone offsets on a motion clip (Edit Motion Layer) | `edit_motion_layer`, `clear_motion_layer`, key tools with `bone` | animation |
 | Timeline, play range, time conversion, undo/redo | `get_timeline`, `set_timeline`, `set_timeline_range`, `convert_time`, `undo_redo` | timeline |
 | Load, save, import, export (FBX, GLB, OBJ, USD, BVH, GoZ) | `load_object`, `load_motion`, `load_fbx`, `export_fbx`, `export_glb`, `export_usd`, `save_project` | project, file_io |
 | Find content in the Content Manager | `get_search_categories`, `search_content`, `get_search_results` | content |
@@ -70,6 +71,28 @@ loaded), use Windows UI Automation from outside: `scripts/answer_dialog.ps1 -Lis
 `-Match "<text>" -Button Cancel` (from WSL: `powershell.exe -NoProfile -ExecutionPolicy
 Bypass -File "$(wslpath -w <repo>/scripts/answer_dialog.ps1)" ...`). Never take
 screenshots of the whole screen to read a dialog.
+
+### Edit Motion Layer: per-bone offsets on a motion clip (verified 2026-12-13, iClone 8.77)
+
+- `edit_motion_layer` (name, clip_index, bone, frames, mode add|replace, transition): a bare frame is a zero anchor,
+  `{frame, rotation_degrees {x,y,z}}` an offset (translation cm only on `RL_BoneRoot` and `CC_Base_Hip`). For a
+  raise over a range: anchor, offset, offset, anchor, e.g. `[40, {"frame":70,"rotation_degrees":{"y":20}}, {"frame":130,"rotation_degrees":{"y":20}}, 160]`. Keys ease in/out by
+  default ("none" transition = smooth); `transition: linear/step` changes the curve.
+- Frames are clip frames at the project fps (60 by default; 30 fps export frame = frame/2 + 1 in bpy). Only checked on
+  a clip that starts at scene frame 0.
+- Bones: `get_skeleton_info` `animated_bones` (58, `CC_Base_*`); twist/share bones are refused (iClone drives them).
+  The axes are the bone's layer channels (Euler XYZ): on Mannequin_Male's right upper arm, Y raises it sideways.
+- Writing on top of existing layer keys needs `confirm: "EDIT_MOTION_LAYER"`. iClone's undo does NOT record these
+  keys: revert with `clear_motion_layer` (all, or `start_frame`..`end_frame` inclusive; `CLEAR_MOTION_LAYER`).
+- The key tools (`get_control_keys`, `get_control_value`, `set_control_value`, `set_control_key_value_at`,
+  `set_control_key_transition`, `move_control_keys`, `remove_control_keys`) take `bone` + `clip_index` with
+  `control` = a channel `Rotation/RotationX`..`Position/PositionZ` (degrees / cm); `control: "Layer"` in
+  `get_control_keys` lists every channel. On layer channels single-key removal and transitions work (unlike PathPosition).
+- Measured (UE5 flags, 30 fps FBX, bpy): +20 deg asked -> `upperarm_r` local rotation 20.0 deg over the range,
+  < 0.04 deg outside the ramps; children follow (hand 17 cm); other bones < 0.07 deg except the iClone-driven
+  `CC_Base_R_UpperarmTwist01/02` (9.7 deg, half the twist) and Unreal's `ik_hand_gun`/`ik_hand_l` (copy the hand).
+  `edit_body_clips` flatten bakes the layer into the motion (same FBX) and empties the layer; clear restores the
+  original (< 0.05 deg).
 
 ## Confirmation values
 
