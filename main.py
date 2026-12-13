@@ -30,6 +30,19 @@ def _config():
         return {"server": {"host": "127.0.0.1", "port": 8766}}
 
 
+def product_name():
+    """'iClone' or 'Character Creator' (the same plugin folder runs in both)."""
+    try:
+        return str(RLPy.RApplication.GetProductName()) or "iClone"
+    except Exception:
+        return "iClone"
+
+
+def _port(server):
+    # one port per app so iClone (8766) and Character Creator (cc_port, 8767) can run at once
+    return int(server.get("cc_port", 8767)) if product_name() == "Character Creator" else int(server["port"])
+
+
 def _tool_registry():
     # Reload tool modules when the server starts. iClone keeps Python modules in
     # memory after a stop/start cycle, while a developer may have updated them
@@ -41,13 +54,20 @@ def _tool_registry():
     for module in (common, objects):
         importlib.reload(module)
     registry = {}
+    tools.SKIPPED_MODULES = skipped = {}  # module -> error, read by get_application_info
     for info in sorted(pkgutil.iter_modules(tools.__path__), key=lambda item: item.name):
-        module = importlib.reload(importlib.import_module("tools." + info.name))
-        register = getattr(module, "register", None)
-        if register is None:
+        # a module that fails in this host (e.g. an RLPy call Character Creator lacks) is skipped, not fatal
+        try:
+            module = importlib.reload(importlib.import_module("tools." + info.name))
+            register = getattr(module, "register", None)
+            if register is None:
+                continue
+            own = {}
+            register(own)
+        except Exception as error:
+            skipped[info.name] = "%s: %s" % (type(error).__name__, error)
+            print("mc-iclone8-mcp: skipped tools.%s (%s)" % (info.name, skipped[info.name]))
             continue
-        own = {}
-        register(own)
         clash = set(own) & set(registry)
         if clash:
             raise RuntimeError("Duplicate MCP tool names in tools.%s: %s" % (info.name, ", ".join(sorted(clash))))
@@ -65,7 +85,7 @@ def start_server():
         from server import MCPServer
         start_dispatch()
         config = _config()["server"]
-        candidate = MCPServer(MCPHandler(_tool_registry()), config["host"], config["port"])
+        candidate = MCPServer(MCPHandler(_tool_registry()), config["host"], _port(config))
         candidate.start()
         _server = candidate
         return "http://%s:%d/mcp" % (candidate.host, candidate.port)
@@ -110,7 +130,7 @@ def show_dialog():
     _dialog.RegisterEventCallback(callback)
     dialog = wrapInstance(int(_dialog.GetWindow()), QtWidgets.QDialog)
     layout = dialog.layout()
-    label = QtWidgets.QLabel("iClone 8 MCP server\nPort 8766\nDocumented API; commands run on the iClone main thread.")
+    label = QtWidgets.QLabel("%s MCP server\nPort %d\nDocumented API; commands run on the main thread." % (product_name(), _port(_config()["server"])))
     layout.addWidget(label)
     status = QtWidgets.QLabel("STATUS: stopped")
     layout.addWidget(status)

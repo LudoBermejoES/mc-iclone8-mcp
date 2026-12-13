@@ -2,6 +2,8 @@ import os
 
 import RLPy
 
+import tools
+
 from tools.rl_util import enum_names, enum_value, status_ok
 
 
@@ -41,7 +43,8 @@ def _content_parent(args):
 def get_application_info(_args):
     """Return read-only host information: product, API version, paths, trial state."""
     return {
-        "application": "iClone",
+        "application": _call("GetProductName") or "iClone",
+        "skipped_tool_modules": getattr(tools, "SKIPPED_MODULES", {}),
         "product_name": _call("GetProductName"),
         "product_edition": _call("GetProductEdition"),
         "product_version": _call("GetProductVersion"),
@@ -88,7 +91,7 @@ def register(registry):
     def add(name, handler, description, schema):
         registry[name] = {"handler": handler, "main_thread": True, "description": description, "inputSchema": schema}
 
-    add("get_application_info", get_application_info, "Return the iClone product, API version, install and project paths and trial state.", {"type": "object", "properties": {}})
+    add("get_application_info", get_application_info, "Return the host product (iClone or Character Creator), API version, install and project paths, trial state and any tool modules skipped at load.", {"type": "object", "properties": {}})
     add("get_content_roots", get_content_roots, "Return the default and custom content folders of a template root, or of all of them.", {"type": "object", "properties": {"root": root}})
     add("get_path", get_path, "Resolve one of iClone's well-known paths (content, temp, resources...).", {"type": "object", "properties": {"path_type": {"type": "string", "enum": enum_names("EPathType")}}, "required": ["path_type"]})
     add("list_content_folders", list_content_folders, "List the sub-folders of an iClone content folder (Smart Content Manager API).", listing)

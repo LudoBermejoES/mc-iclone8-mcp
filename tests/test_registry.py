@@ -75,5 +75,35 @@ class TestApiSurface(unittest.TestCase):
         self.assertEqual(sorted(set(missing)), [])
 
 
+class TestHostTolerance(unittest.TestCase):
+    def test_failing_module_is_skipped_not_fatal(self):
+        import importlib
+        import main
+        import tools
+        real_reload = importlib.reload
+
+        def reload(module):
+            if module.__name__ == "tools.camera":
+                raise AttributeError("module 'RLPy' has no attribute 'RCameraOnlyInIClone'")
+            return real_reload(module)
+        full = _registry()
+        with mock.patch("importlib.reload", side_effect=reload):
+            partial = main._tool_registry()
+        self.assertIn("camera", tools.SKIPPED_MODULES)
+        self.assertLess(len(partial), len(full))
+        self.assertIn("get_application_info", partial)
+        main._tool_registry()
+        self.assertEqual(tools.SKIPPED_MODULES, {})
+
+    def test_port_per_product(self):
+        import main
+        server = {"port": 8766}
+        with mock.patch.object(main, "product_name", return_value="iClone"):
+            self.assertEqual(main._port(server), 8766)
+        with mock.patch.object(main, "product_name", return_value="Character Creator"):
+            self.assertEqual(main._port(server), 8767)
+            self.assertEqual(main._port({"port": 8766, "cc_port": 9000}), 9000)
+
+
 if __name__ == "__main__":
     unittest.main()
