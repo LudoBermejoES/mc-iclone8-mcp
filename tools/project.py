@@ -163,6 +163,8 @@ def _fbx_setting(setting, args):
     if "motion_range_frames" in args:
         first, last = args["motion_range_frames"]
         setting.SetExportMotionRange(RLPy.RRangePair(int(first), int(last)))
+    if "export_motion_fps" in args:
+        setting.SetExportMotionFps(RLPy.RFps(float(args["export_motion_fps"])))
     for key, method in (
         ("export_motion", "EnableExportMotion"),
         ("bake_diffuse_specular_from_shader", "EnableBakeDiffuseSpecularFromShader"),
@@ -281,6 +283,7 @@ _FBX_PROPS = lambda: {
     "include_motion_path": {"type": "string", "description": "Path of a motion file to include."},
     "export_motion": {"type": "boolean"},
     "motion_range_frames": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2, "description": "[first, last] frame of the exported motion."},
+    "export_motion_fps": {"type": "number", "exclusiveMinimum": 0, "description": "Frame rate of the exported motion (e.g. 30); default: the project's."},
     "bake_diffuse_specular_from_shader": {"type": "boolean"},
     "bake_diffuse_from_skin_color": {"type": "boolean"},
     "basic_bind_pose": {"type": "boolean"},
