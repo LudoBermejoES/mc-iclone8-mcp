@@ -22,7 +22,7 @@ Use this skill to turn a 3D objective into a deliberate iClone 8 operation. The 
 
 ## Tool selection map
 
-The server exposes 268 tools. The full list, with arguments and the exact `confirm`
+The server exposes 272 tools. The full list, with arguments and the exact `confirm`
 value of every destructive tool, is in [references/tools.md](references/tools.md)
 (generated from the registry): read it, or grep it for a keyword, before choosing a
 tool you have not used yet. In clients that defer MCP tools, search for the tool name
@@ -327,6 +327,30 @@ forth.
 - `root` carries motion (the hips' floor projection, up to 6 cm and a few degrees). `ZeroMotionRoot` did not change
   that.
 - The clip keeps the avatar's proportions (pelvis 100.7 cm). The Dioramas side fixes both (`dioramas.iclone.fit`).
+
+### Fix sliding feet: `correct_foot_contacts` (verified 2026-12-13, iClone 8.77)
+
+iClone's Motion Correction has no Python API; this tool rebuilds it from reach keys.
+1. Dry run first (no `confirm`): it samples the foot bones per frame and returns the plants per foot (frame ranges,
+   pin position, drift in cm). Defaults: `speed_cm_per_frame` 0.6, `height_tolerance_cm` 1.5 (cm, project frames),
+   `transition_frames` 5, offsets 0. Restrict `start_frame`/`end_frame` to the clip.
+2. `confirm: "CORRECT_FOOT_CONTACTS"` writes, per plant, a `DummyController.iProp` print `MC_<avatar>_<Foot>_<n>`
+   (with its six `Dummy_*` children) and a Target (force reach) + Release key pair. It re-samples and returns
+   `after_drift_cm` and `residual_cm` per plant. On any failure it removes what it added.
+3. Existing reach keys or `MC_` prints: pass `replace: "REPLACE_REACH_KEYS"` (removed before sampling). Lock keys are
+   refused: they throw the foot.
+4. Measured: in iClone the pinned foot moves 0.00 cm. In the exported FBX (30 fps, bpy) the ankle still drifts
+   0.3-1.7 cm net per plant, against 1.1-7.1 cm before. The swing more than 4 frames from a plant is unchanged
+   (under 0.22 cm); the 5-frame transitions move the foot up to 3.6 cm.
+5. Limits: toes cannot be pinned (AddReachKey refuses LeftToe/RightToe). An in-place treadmill walk (the foot
+   slides back at walking speed) must not be pinned; the speed threshold leaves it alone. Pin a walk only once its
+   root travels.
+6. Undo: delete the `MC_` prints (`delete_object`, children go with them), and remove the keys with
+   `remove_reach_key`, or rerun with `replace`.
+
+The GUI Motion Correction (timeline clip right-click menu, `IC::CMotionCorrectionDlg`) cannot be driven reliably.
+The menu item was enabled only once in seven synthesized right-clicks, even with real OS input. Pressing the
+dialog's Correct with no clip context crashed iClone. Do not try it.
 
 ## Prompt contract
 

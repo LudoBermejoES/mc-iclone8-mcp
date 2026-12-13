@@ -91,7 +91,7 @@ installed iClone build before using them on an important scene.
 
 ## Available capabilities
 
-The registry defines 268 MCP tools covering the iClone 8 Python API as documented on
+The registry defines 272 MCP tools covering the iClone 8 Python API as documented on
 the [Reallusion wiki](https://wiki.reallusion.com/IC8_Python_API:Modules) (revision of
 2026-10-21). Every RLPy class and method name the tools use is checked offline
 against the `RLPy.py` shipped in the installed iClone (`tests/test_registry.py`), but

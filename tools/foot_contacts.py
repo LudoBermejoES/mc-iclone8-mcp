@@ -2,7 +2,7 @@
 
 Per foot plant: a DummyController prop at the planted foot, a Target reach key toward it and a Release key at
 lift-off. Plants come from the foot bone's world position sampled per frame inside iClone. Lock keys are never used
-(they throw the foot, live trial 2026-12-13). Study: Dioramas docs/research/iclone8-animation.md.
+(they throw the foot, live trial 2026-12-13). Toes cannot be pinned: AddReachKey refuses LeftToe/RightToe (8.77). Study: Dioramas docs/research/iclone8-animation.md.
 """
 import math
 import os
@@ -15,12 +15,11 @@ FEET = {"left": "LeftFoot", "right": "RightFoot"}
 CONFIRM = "CORRECT_FOOT_CONTACTS"
 REPLACE = "REPLACE_REACH_KEYS"
 # MotionCorrectionPreset.ini Normal_Standing, feet: Transition 5, ReachOffset 8, ReleaseOffset -8 (frames).
-# Threshold here is our own unit (cm per frame at the project fps), calibrated on 01_Basic Walk, not iClone's "4".
-DEFAULTS = {"speed_cm_per_frame": 0.6, "height_tolerance_cm": 3.0, "min_frames": 6, "transition_frames": 5,
+# Threshold here is our own unit (cm per frame at the project fps), calibrated on 01_Basic Walk and a travelling Walk_M, not iClone's "4".
+DEFAULTS = {"speed_cm_per_frame": 0.6, "height_tolerance_cm": 1.5, "min_frames": 6, "transition_frames": 5,
             "reach_offset_frames": 0, "release_offset_frames": 0}
-# shortcut: the pinned ankle sits ~3.5 cm above the dummy pivot (Mannequin_Male, 2026-12-13); the tool re-samples
-# the plants after keying and reports the residual, measure per avatar if it grows.
-ANKLE_OFFSET_CM = 3.5
+# The pinned foot bone goes to the dummy's pivot (residual 0.0 cm, Mannequin_Male 2026-12-13; the study's "3.5 cm
+# above the pivot" was the FBX joint, which sits ~5 cm above iClone's bone origin). The tool reports the residual.
 
 
 # ---- pure planning (unit-tested without iClone) ----
@@ -156,9 +155,16 @@ def correct_foot_contacts(args):
     if write and (any(existing.values()) or olds) and args.get("replace") != REPLACE:
         raise ValueError("Reach keys %s or %s* props already exist; pass replace=%s to remove them first" % (existing, prefix, REPLACE))
 
+    if write and args.get("replace") == REPLACE:  # before sampling: old pins would be read as the motion
+        for name in effectors:
+            _remove_all_keys(hik, getattr(RLPy, "EHikEffector_" + name))
+        for obj in _old_dummies(prefix):
+            require_success(RLPy.RScene.RemoveObject(obj), "iClone could not remove an old dummy")
     samples, rotations = _sample(hik, effectors, first, last)
     report = {"avatar": avatar.GetName(), "frame_ms": time_ms(frame_time(1)) - time_ms(frame_time(0)), "range": [first, last],
               "params": p, "existing_reach_keys": existing, "existing_dummies": olds, "dry_run": not write, "feet": {}}
+    if not write and any(existing.values()):
+        report["note"] = "Existing reach keys shape the sampled motion: the plants are read from the pinned result"
     plans = {}
     for name in effectors:
         plants = find_plants(samples[name], float(p["speed_cm_per_frame"]), float(p["height_tolerance_cm"]), int(p["min_frames"]))
@@ -171,33 +177,37 @@ def correct_foot_contacts(args):
     if not write:
         return report
 
-    if args.get("replace") == REPLACE:
-        for name in effectors:
-            _remove_all_keys(hik, getattr(RLPy, "EHikEffector_" + name))
-        for obj in _old_dummies(prefix):
-            require_success(RLPy.RScene.RemoveObject(obj), "iClone could not remove an old dummy")
     path = _dummy_path()
     if not os.path.isfile(path):
         raise FileNotFoundError("DummyController.iProp not found: %s" % path)
     transition = ms_time(time_ms(frame_time(int(p["transition_frames"]))) - time_ms(frame_time(0)))
-    added = []
-    for name in effectors:
-        eff = getattr(RLPy, "EHikEffector_" + name)
-        for n, item in enumerate(plans[name], 1):
-            dummy = RLPy.RFileIO.LoadObject(path, False)
-            if dummy is None:
-                raise RuntimeError("iClone did not return the loaded dummy")
-            dummy.SetName("%s%s_%d" % (prefix, name, n))
-            pos = item["position"]
-            q = rotations[name][(item["target_frame"] + item["release_frame"]) // 2]
-            control = dummy.GetControl("Transform")
-            control.SetValue(frame_time(first), RLPy.RTransform(RLPy.RVector3(1, 1, 1), RLPy.RQuaternion(q[0], q[1], q[2], q[3]),
-                                                                 RLPy.RVector3(pos["x"], pos["y"], pos["z"] - ANKLE_OFFSET_CM)))
-            ft = frame_time(item["target_frame"])
-            require_success(hik.AddReachKey(eff, RLPy.RReachKey(ft, True, True, transition, dummy, RLPy.ReachKeyType_Target)), "iClone could not add the Target key")
-            rt = frame_time(item["release_frame"])
-            require_success(hik.AddReachKey(eff, RLPy.RReachKey(rt, False, True, transition, None, RLPy.ReachKeyType_Release)), "iClone could not add the Release key")
-            added.append({"effector": name, "dummy": dummy.GetName(), "target_ms": time_ms(ft), "release_ms": time_ms(rt)})
+    added, loaded = [], []
+    try:
+        for name in effectors:
+            eff = getattr(RLPy, "EHikEffector_" + name)
+            for n, item in enumerate(plans[name], 1):
+                dummy = RLPy.RFileIO.LoadObject(path, False)
+                if dummy is None:
+                    raise RuntimeError("iClone did not return the loaded dummy")
+                loaded.append(dummy)
+                dummy.SetName("%s%s_%d" % (prefix, name, n))
+                pos = item["position"]
+                q = rotations[name][(item["target_frame"] + item["release_frame"]) // 2]
+                control = dummy.GetControl("Transform")
+                control.SetValue(frame_time(first), RLPy.RTransform(RLPy.RVector3(1, 1, 1), RLPy.RQuaternion(RLPy.RVector4(q[0], q[1], q[2], q[3])),
+                                                                     RLPy.RVector3(pos["x"], pos["y"], pos["z"])))
+                ft = frame_time(item["target_frame"])
+                require_success(hik.AddReachKey(eff, RLPy.RReachKey(ft, True, bool(args.get("rotation", True)), transition, dummy, RLPy.ReachKeyType_Target)), "iClone could not add the Target key")
+                rt = frame_time(item["release_frame"])
+                require_success(hik.AddReachKey(eff, RLPy.RReachKey(rt, False, bool(args.get("rotation", True)), transition, None, RLPy.ReachKeyType_Release)), "iClone could not add the Release key")
+                added.append({"effector": name, "dummy": dummy.GetName(), "target_ms": time_ms(ft), "release_ms": time_ms(rt)})
+    except Exception:
+        # Leave nothing half-written: the effectors had no reach keys before (checked or replaced above).
+        for name in effectors:
+            _remove_all_keys(hik, getattr(RLPy, "EHikEffector_" + name))
+        for obj in loaded:
+            RLPy.RScene.RemoveObject(obj)
+        raise
     # Re-sample: the residual (pinned foot vs planned plant position) checks the ankle offset on this avatar.
     after, _ = _sample(hik, effectors, first, last)
     for name in effectors:
@@ -218,7 +228,7 @@ def register(registry):
          "frame), and with confirm CORRECT_FOOT_CONTACTS pins each with a DummyController prop MC_<avatar>_<effector>_<n> "
          "and Target/Release reach keys. Dry run by default (returns the plants). Refuses Lock keys; existing reach keys "
          "or MC_ props need replace REPLACE_REACH_KEYS. Units: cm, project frames.",
-         _t({"feet": {"type": "string", "enum": ["left", "right", "both"]}, "start_frame": _I, "end_frame": _I,
+         _t({"feet": {"type": "string", "enum": ["left", "right", "both"]}, "start_frame": _I, "end_frame": _I, "rotation": {"type": "boolean", "description": "Pin the foot's rotation too (default true, as Normal_Standing)"},
              "speed_cm_per_frame": _N, "height_tolerance_cm": _N, "min_frames": _I, "transition_frames": _I,
              "reach_offset_frames": _I, "release_offset_frames": _I,
              "replace": {"type": "string", "description": "Exact value: REPLACE_REACH_KEYS"},
