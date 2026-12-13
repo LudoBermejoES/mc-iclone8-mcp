@@ -7,6 +7,15 @@ description: Expert workflow for controlling iClone 8 through the mc-iclone8-mcp
 
 Use this skill to turn a 3D objective into a deliberate iClone 8 operation. The MCP server is local and must already be running at `http://127.0.0.1:8766/mcp`.
 
+The same plugin also runs inside **Character Creator 4** and serves there on `http://127.0.0.1:8767/mcp` (`cc_port` in
+`mcp_config.json`; `get_application_info.application` says which app answered). CC4 has the same RLPy surface. These
+calls behave differently there:
+- `load_fbx` as a Humanoid opens a modal "Select Characterize Profile" dialog: pass `characterize_dialog: "OK"`. The
+  import can outlast the 120 s call timeout (71 s measured); if it does, poll `list_objects {"type": "avatar"}`.
+- `create_camera` fails (it uses iClone's Create menu).
+- The timeline has length 0.
+Findings and the cast-import route are in the Dioramas repo, `docs/research/cc4-mcp.md`.
+
 ## Operating rules
 
 1. Start with `ping_iclone`, `get_api_version`, and, when the task is complex, `get_project_info` and `get_timeline`.

@@ -26,6 +26,16 @@ back to iClone's main thread before they run.
    With `"autostart": true` in `mcp_config.json` (the default) the server starts by
    itself when iClone loads the plugin; set it to `false` to start it only by hand.
 
+### Character Creator 4
+
+The same folder also runs inside Character Creator 4. Clone it to
+`<Character Creator 4>\Bin64\OpenPlugin\mc-iclone8-mcp`. There it listens on
+`cc_port` (default `8767`), so iClone (8766) and CC4 can run at the same time.
+`get_application_info` reports which application answered. The RLPy module is the
+same in both apps. Some calls behave differently in CC4: `load_fbx` takes
+`characterize_dialog` for its characterize-profile dialog, `create_camera` fails, and
+the timeline has length 0.
+
 The server deliberately binds to `127.0.0.1`: it is intended for the computer
 running iClone, not for a network connection.
 
