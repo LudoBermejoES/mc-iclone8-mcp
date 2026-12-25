@@ -81,6 +81,21 @@ def _scene_start(component, clip):
     return fps.IndexedFrameTime(matches[0]), None
 
 
+# RIClip.GetTransitionData has 4 times. Measured on body clips (iClone 8.77): 0 = GetTransitionRange (blend in, before
+# the clip starts), 2 = blend out, after the clip's own end; 1 and 3 changed nothing.
+BLEND_AFTER = 2
+
+
+def _set_blend_after(clip, ms):
+    if float(ms) < 0:
+        raise ValueError("blend_after_ms must be 0 or more")
+    old = clip.GetTransitionData()
+    data = RLPy.TimeVector()
+    for i in range(len(old)):
+        data.append(ms_time(ms) if i == BLEND_AFTER else old[i])
+    require_success(clip.SetTransitionData(data), "iClone could not set the blend after the clip")
+
+
 def _clip_component(args):
     obj = _owner(args)
     track = args.get("track", "skeleton")
@@ -104,6 +119,7 @@ def _clip(args):
 def get_clip_details(args):
     obj, component, clip, index = _clip_component(args)
     scene_start, note = _scene_start(component, clip)
+    blends = clip.GetTransitionData()  # keep the vector alive while its elements are read (see common.items)
     result = {
         "object": obj.GetName(), "track": args.get("track", "skeleton"), "clip_index": index,
         "type": rl_string(clip.GetType()),
@@ -111,6 +127,7 @@ def get_clip_details(args):
         "clip_length": _t(clip.GetClipLength()), "last_key_time": _t(clip.GetLastKeyTime()),
         "speed": clip.GetSpeed(), "loop_count": clip.GetLoopCount(),
         "transition_range": _t(clip.GetTransitionRange()),
+        "blend_after": _t(blends[BLEND_AFTER]) if len(blends) > BLEND_AFTER else None,
         "fade_in": {"type": _transition_name(clip.GetTransitionType(True)), "strength": clip.GetTransitionStrength(True)},
         "fade_out": {"type": _transition_name(clip.GetTransitionType(False)), "strength": clip.GetTransitionStrength(False)},
         "weight_layer_control": rl_string(clip.GetWeightLayerControlName()),
@@ -131,6 +148,11 @@ def set_clip_properties(args):
     if "transition_range_ms" in args:
         require_success(clip.SetTransitionRange(ms_time(args["transition_range_ms"])), "iClone could not set the transition range")
         changed.append("transition_range_ms")
+    if "blend_after_ms" in args:
+        if args.get("track", "skeleton") != "skeleton":
+            raise ValueError("blend_after_ms is only verified on skeleton clips")
+        _set_blend_after(clip, args["blend_after_ms"])
+        changed.append("blend_after_ms")
     for field, fade_in in (("fade_in", True), ("fade_out", False)):
         if field in args:
             value = args[field]
@@ -447,8 +469,8 @@ def register(registry):
     def add(name, handler, description, properties, required):
         registry[name] = {"handler": handler, "main_thread": True, "description": description, "inputSchema": {"type": "object", "properties": properties, "required": required}}
 
-    add("get_clip_details", get_clip_details, "Read an animation, face or viseme clip: start, length, speed, loops, fade in/out, transition range and layer control names (times in ms and frames).", clip, ["name", "clip_index"])
-    add("set_clip_properties", set_clip_properties, "Change a clip's length, transition range, fade in/out, layer control names or timecode. Speed and loop count have their own tools (set_clip_speed, set_clip_loop_count).", dict(clip, length_ms={"type": "integer", "minimum": 0}, transition_range_ms={"type": "integer", "minimum": 0}, fade_in=fade, fade_out=fade, weight_layer_control={"type": "string"}, rts_layer_control={"type": "string"}, rts_clip_control={"type": "string"}, timecode={"type": "object", "properties": {"fps": {"type": "number"}, "milliseconds": {"type": "number"}}, "required": ["fps", "milliseconds"]}), ["name", "clip_index"])
+    add("get_clip_details", get_clip_details, "Read an animation, face or viseme clip: start, length, speed, loops, fade in/out, transition range, blend after the end and layer control names (times in ms and frames).", clip, ["name", "clip_index"])
+    add("set_clip_properties", set_clip_properties, "Change a clip's length, blends (transition_range_ms = blend in, before the clip starts; blend_after_ms = blend out past its end, body clips only), fade in/out, layer control names or timecode. Speed and loop count have their own tools (set_clip_speed, set_clip_loop_count).", dict(clip, length_ms={"type": "integer", "minimum": 0}, transition_range_ms={"type": "integer", "minimum": 0}, blend_after_ms={"type": "integer", "minimum": 0}, fade_in=fade, fade_out=fade, weight_layer_control={"type": "string"}, rts_layer_control={"type": "string"}, rts_clip_control={"type": "string"}, timecode={"type": "object", "properties": {"fps": {"type": "number"}, "milliseconds": {"type": "number"}}, "required": ["fps", "milliseconds"]}), ["name", "clip_index"])
     add("convert_clip_time", convert_clip_time, "Convert a scene frame to clip time, or clip time to a scene frame, taking speed and offset into account. Give exactly one of scene_frame or clip_frame.", dict(clip, scene_frame=frame, clip_frame=frame), ["name", "clip_index"])
     add("get_control_keys", get_control_keys, "List the keys of an object's (or a clip's) control: time, value, transition type and strength (transition null on float controls, which store none). Transform values are position, scale and rotation in degrees.", dict(control, max_keys={"type": "integer", "minimum": 1}), ["name", "control"])
     add("get_control_value", get_control_value, "Read a control's interpolated value at a frame (default current frame).", dict(control, frame=frame), ["name", "control"])

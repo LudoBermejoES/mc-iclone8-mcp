@@ -31,7 +31,7 @@ Findings and the cast-import route are in the Dioramas repo, `docs/research/cc4-
 
 ## Tool selection map
 
-The server exposes 274 tools. The full list, with arguments and the exact `confirm`
+The server exposes 275 tools. The full list, with arguments and the exact `confirm`
 value of every destructive tool, is in [references/tools.md](references/tools.md)
 (generated from the registry): read it, or grep it for a keyword, before choosing a
 tool you have not used yet. In clients that defer MCP tools, search for the tool name
@@ -57,7 +57,7 @@ you found there.
 | Lights, sky, IBL, ambient | `list_lights`, `get_light`, `set_light`, `get_environment`, `set_environment` | lights, environment |
 | Materials, textures, shaders, texture bake | `get_materials`, `get_material_details`, `set_material_options`, `set_material_texture`, `bake_texture` | materials, bake |
 | Avatars: info, parts, floor contact, conversion | `get_avatar_info`, `get_avatar_parts`, `set_floor_contact`, `convert_avatar` | avatar |
-| Skeleton, body clips, HIK/IK, reach, look-at, shaping, cloth | `get_skeleton_info`, `edit_body_clips`, `set_hik_effector`, `add_reach_key`, `add_look_at_key`, `set_shaping_morph`, `set_cloth` | body |
+| Skeleton, body clips, HIK/IK, reach, look-at, shaping, cloth | `get_skeleton_info`, `edit_body_clips`, `set_hik_effector`, `add_reach_key`, `measure_reach`, `add_look_at_key`, `set_shaping_morph`, `set_cloth` | body |
 | Morph weights and sliders | `list_morphs`, `set_morph_weight`, `create_morph_slider` | morphs |
 | Face, expressions, visemes, lip-sync, TTS, facial profile | `get_face_info`, `add_expression_keys`, `load_vocal`, `text_to_viseme_data`, `add_viseme_key`, `get_facial_profile_info` | facial |
 | Motion Director, Headshot | `get_motion_director_status`, `create_head_from_photo` | motion_director, headshot |
@@ -359,6 +359,17 @@ forth.
 - `root` carries motion (the hips' floor projection, up to 6 cm and a few degrees). `ZeroMotionRoot` did not change
   that.
 - The clip keeps the avatar's proportions (pelvis 100.7 cm). The Dioramas side fixes both (`dioramas.iclone.fit`).
+
+### Check a contact and blend clips: `measure_reach`, `blend_after_ms` (verified 2026-12-25, iClone 8.77.6011)
+
+- After every reach key, call `measure_reach` (effector, `target`, `start_frame`, `end_frame`) over the whole hold. `slip_cm`
+  is how far the bone moves on the object, in the object's own axes: near 0 = held, even while both travel. `distance_cm`
+  goes to the object's pivot, not its surface. Test: free hand 35-46 cm, pinned 0.00 with one 1.07 cm slip at frame 68
+  (the arm fell short), offset (2,3,4) 5.39 cm. It does not see fingers, wrist angle or the mesh going inside: still look.
+- `get_hik_state` with `reach_keys` also lists `reach_offset_keys` (cm). There is always one at 0 ms.
+- iClone cannot say which object a key points at: `RReachKey.GetTargetObject` closed iClone (2026-12-25). Pass the name.
+- Clip blends on body clips: `transition_range_ms` blends in *before* the clip starts; `blend_after_ms` keeps the outgoing
+  clip alive past its own end. The other two `SetTransitionData` times changed nothing.
 
 ### Fix sliding feet: `correct_foot_contacts` (verified 2026-12-13, iClone 8.77)
 

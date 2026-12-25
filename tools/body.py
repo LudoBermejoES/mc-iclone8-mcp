@@ -1,4 +1,6 @@
 """Skeleton, HIK effectors, reach, look-at, shaping morphs, clothes and hair of avatars."""
+import math
+
 import RLPy
 from tools.avatar import _avatar, _add, _t, _S, _N, _I, _B, enum_value, need_confirm, need_skeleton
 from tools.common import frame_time, ms_time, require_success, rl_string, time_ms
@@ -111,6 +113,62 @@ def bake_fk_to_ik(args):
 
 # ---- HIK effectors and reach ----
 
+def _reach_offset_keys(avatar, eff):
+    """Offset keys (cm) of set_reach_offset_key. Control names "Position/PositionX".. found by probing, not documented."""
+    reach = need_skeleton(avatar).GetReach(eff)
+    controls = [reach.GetReachOffsetControl("Position/Position" + a) for a in "XYZ"] if reach is not None else [None]
+    if any(c is None for c in controls):
+        return []
+    out = []
+    for i in range(controls[0].GetKeyCount()):
+        t = RLPy.RTime()
+        controls[0].GetKeyTimeAt(i, t)
+        out.append(dict({"time_ms": time_ms(t)}, **{a: c.GetValue(t, 0.0)[1] for a, c in zip("xyz", controls)}))
+    return out
+
+
+def reach_stats(samples):
+    """Distance and slip (cm) from (frame, bone xyz, target xyz, target rotation xyzw). Slip = how far the bone leaves,
+    in the target's own axes, the place it had on the first frame: 0 when both move and turn as one."""
+    rows, first = [], None
+    for frame, bone, target, (qx, qy, qz, qw) in samples:
+        v = [b - t for b, t in zip(bone, target)]
+        # v rotated by the inverse of the target's rotation: v + 2*q x (q x v + w v), with q negated
+        q = (-qx, -qy, -qz)
+        cross = lambda a, b: (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+        inner = [c + qw * x for c, x in zip(cross(q, v), v)]
+        local = [x + 2 * c for x, c in zip(v, cross(q, inner))]
+        first = first or local
+        rows.append({"frame": frame, "distance_cm": round(math.hypot(*v), 2), "slip_cm": round(math.dist(local, first), 2)})
+    distances = [r["distance_cm"] for r in rows]
+    return {"min_cm": min(distances), "max_cm": max(distances), "mean_cm": round(sum(distances) / len(rows), 2),
+            "max_slip_cm": max(r["slip_cm"] for r in rows),
+            "worst_frame": max(rows, key=lambda r: r["slip_cm"])["frame"], "frames": rows}
+
+
+def measure_reach(args):
+    """Distance from an effector's bone to an object's pivot over a frame range; restores the timeline."""
+    avatar = _avatar(args.get("avatar_name"))
+    hik = avatar.GetHikEffectorComponent()
+    bone = hik.GetBone(_eff(args["effector"])) if hik is not None else None
+    if bone is None:
+        raise RuntimeError("%s has no HIK bone for %s" % (avatar.GetName(), args["effector"]))
+    target = find_by_name(args["target"])
+    first, last, step = int(args["start_frame"]), int(args["end_frame"]), int(args.get("step", 1))
+    if last < first or step < 1:
+        raise ValueError("Give start_frame <= end_frame and step >= 1")
+    samples, saved = [], RLPy.RGlobal.GetTime()
+    try:
+        for frame in range(first, last + 1, step):
+            RLPy.RGlobal.SetTime(frame_time(frame))
+            b, goal = bone.WorldTransform().T(), target.WorldTransform()
+            t, q = goal.T(), goal.R()
+            samples.append((frame, (b.x, b.y, b.z), (t.x, t.y, t.z), (q.x, q.y, q.z, q.w)))
+    finally:
+        RLPy.RGlobal.SetTime(saved)
+    return dict({"avatar": avatar.GetName(), "bone": bone.GetName(), "target": args["target"]}, **reach_stats(samples))
+
+
 def get_hik_state(args):
     """Active/locked state of each HIK effector (translate and rotate), and its reach keys."""
     avatar = _avatar(args.get("avatar_name"))
@@ -133,6 +191,7 @@ def get_hik_state(args):
                 "time_ms": time_ms(keys[i].GetTime()), "key_type": next((n for n in ("Target", "Lock", "Release") if getattr(RLPy, "ReachKeyType_" + n) == keys[i].GetKeyType()), rl_string(keys[i].GetKeyType())), "force_reach": keys[i].GetForceReach(),
                 "rotation_active": keys[i].GetRotationActive(), "transition_ms": time_ms(keys[i].GetTransitionRange()),
             } for i in range(len(keys))]
+            entry["reach_offset_keys"] = _reach_offset_keys(avatar, eff)
         out[name] = entry
     return {"avatar": avatar.GetName(), "effectors": out}
 
@@ -368,9 +427,10 @@ def register(registry):
     _add(registry, "set_bone_tpose_position", set_bone_tpose_position, "Move a bone in the T-pose (x,y,z) or auto-position it (auto). Alters the avatar's T-pose.", _t(dict(pos, bone=_S, auto=_B), ["bone"]))
     _add(registry, "edit_body_clips", edit_body_clips, "Body clip editing: add/break at a frame; mirror, merge (with the next clip), flatten, sample, delete by clip_index. merge/flatten/sample/delete need confirm EDIT_BODY_CLIPS.", _t(dict(frame, action={"type": "string", "enum": ["add", "break", "merge", "mirror", "flatten", "sample", "delete"]}, clip_index={"type": "integer", "minimum": 0}, optimize=_B, confirm={"type": "string", "description": "Exact value: EDIT_BODY_CLIPS"}), ["action"]))
     _add(registry, "bake_fk_to_ik", bake_fk_to_ik, "Bake the FK result to IK at a frame or for all clips. Needs confirm BAKE_FK_TO_IK.", _t(dict(frame, all_clips=_B, confirm={"type": "string", "description": "Exact value: BAKE_FK_TO_IK"}), ["confirm"]))
-    _add(registry, "get_hik_state", get_hik_state, "Active/locked state of HIK effectors (translate and rotate) and optionally their reach keys.", _t({"effector": _EFF, "reach_keys": _B}))
+    _add(registry, "get_hik_state", get_hik_state, "Active/locked state of HIK effectors (translate and rotate) and optionally (reach_keys) their reach keys and reach offset keys. The target object is not returned: reading it crashes iClone.", _t({"effector": _EFF, "reach_keys": _B}))
     _add(registry, "set_hik_effector", set_hik_effector, "Set HIK body weight, or an effector's translate/rotate active and locked states and world position.", _t(dict(effector=_EFF, translate_active=_B, rotate_active=_B, translate_locked=_B, rotate_locked=_B, position={"type": "object", "properties": pos, "description": "World position {x,y,z}"}, body_weight=_N)))
     _add(registry, "add_reach_key", add_reach_key, "Add a reach key on an effector: key_type Target/Lock/Release, optional target object, transition in ms.", _t(dict(frame, effector=_EFF, key_type={"type": "string", "enum": ["Target", "Lock", "Release"]}, target=_S, force_reach=_B, rotation_active=_B, transition_ms=_I), ["effector"]))
+    _add(registry, "measure_reach", measure_reach, "Measure a contact: distance (cm) from the hand/foot bone joint to a named object's pivot on every frame of a range, and slip_cm, how much the bone moves on the object (0 = held still, even if both move). Pivot, not surface: a constant distance is normal. Changes nothing.", _t({"effector": _EFF, "target": _S, "start_frame": _I, "end_frame": _I, "step": _I}, ["effector", "target", "start_frame", "end_frame"]))
     _add(registry, "remove_reach_key", remove_reach_key, "Remove the reach key at time_ms on an effector. Needs confirm REMOVE_REACH_KEY.", _t({"effector": _EFF, "time_ms": _I, "confirm": {"type": "string", "description": "Exact value: REMOVE_REACH_KEY"}}, ["effector", "time_ms", "confirm"]))
     _add(registry, "set_reach_offset_key", set_reach_offset_key, "Key a translation offset (x,y,z) for a reach effector at a frame.", _t(dict(frame, effector=_EFF, **pos), ["effector", "x", "y", "z"]))
     _add(registry, "get_look_at_keys", get_look_at_keys, "List the avatar's look-at keys (time in ms and target).", _t())
