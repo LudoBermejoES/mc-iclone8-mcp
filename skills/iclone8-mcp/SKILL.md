@@ -404,6 +404,8 @@ Dioramas repo docs/research/cc4-mcp.md "The direct route in Unreal"), no retarge
   is how far the bone moves on the object, in the object's own axes: near 0 = held, even while both travel. `distance_cm`
   goes to the object's pivot, not its surface. Test: free hand 35-46 cm, pinned 0.00 with one 1.07 cm slip at frame 68
   (the arm fell short), offset (2,3,4) 5.39 cm. It does not see fingers, wrist angle or the mesh going inside: still look.
+- Against the reach target itself it only says whether the arm is long enough (0.0 whenever it is). Out of range the wrist
+  misses about 1 cm per extra cm; with `force_reach: true` it reads 0.0 because the hips and chest are dragged: look at the body.
 - `get_hik_state` with `reach_keys` also lists `reach_offset_keys` (cm). There is always one at 0 ms.
 - iClone cannot say which object a key points at: `RReachKey.GetTargetObject` closed iClone (2026-12-25). Pass the name.
 - Clip blends on body clips: `transition_range_ms` blends in *before* the clip starts; `blend_after_ms` keeps the outgoing

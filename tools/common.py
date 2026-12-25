@@ -11,6 +11,11 @@ def frame_time(frame=None):
     return RLPy.RGlobal.GetFps().IndexedFrameTime(int(frame))
 
 
+def leave_frame(frame):
+    """Before sampling poses from `frame`: a jump to the current frame does not re-evaluate a project just loaded (its bones read 92 cm off)."""
+    RLPy.RGlobal.SetTime(frame_time(frame + 1))
+
+
 def ms_time(ms):
     """RTime from milliseconds (RTime() takes no argument and its unit is a tick, not a ms)."""
     return RLPy.RTick.FromMilliSecond(float(ms))

@@ -3,7 +3,7 @@ import math
 
 import RLPy
 from tools.avatar import _avatar, _add, _t, _S, _N, _I, _B, enum_value, need_confirm, need_skeleton
-from tools.common import frame_time, ms_time, require_success, rl_string, time_ms
+from tools.common import frame_time, leave_frame, ms_time, require_success, rl_string, time_ms
 from tools.objects import find_by_name
 
 EFFECTORS = ["Hip", "LeftFoot", "RightFoot", "LeftHand", "RightHand", "LeftKnee", "RightKnee", "LeftElbow", "RightElbow",
@@ -159,6 +159,7 @@ def measure_reach(args):
         raise ValueError("Give start_frame <= end_frame and step >= 1")
     samples, saved = [], RLPy.RGlobal.GetTime()
     try:
+        leave_frame(first)
         for frame in range(first, last + 1, step):
             RLPy.RGlobal.SetTime(frame_time(frame))
             b, goal = bone.WorldTransform().T(), target.WorldTransform()

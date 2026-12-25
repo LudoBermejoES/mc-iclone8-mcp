@@ -9,7 +9,7 @@ import os
 
 import RLPy
 from tools.avatar import _avatar, _add, _t, _I, _N
-from tools.common import frame_time, ms_time, require_success, time_ms
+from tools.common import frame_time, leave_frame, ms_time, require_success, time_ms
 
 FEET = {"left": "LeftFoot", "right": "RightFoot"}
 CONFIRM = "CORRECT_FOOT_CONTACTS"
@@ -93,6 +93,7 @@ def _sample(hik, effectors, first, last):
     out = {name: [] for name in effectors}
     rot = {name: {} for name in effectors}
     try:
+        leave_frame(first)
         for f in range(first, last + 1):
             RLPy.RGlobal.SetTime(frame_time(f))
             for name, bone in bones.items():
