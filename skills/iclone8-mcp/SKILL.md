@@ -360,6 +360,44 @@ forth.
   that.
 - The clip keeps the avatar's proportions (pelvis 100.7 cm). The Dioramas side fixes both (`dioramas.iclone.fit`).
 
+### A motion on a cast member's own avatar, straight into Unreal (verified 2026-12-13, Dioramas-yd7)
+
+When the avatar is the cast member's own rig (Philip: CC4 import + our T-pose profile, `philip_cc4_tpose2_std.iAvatar`;
+Dioramas repo docs/research/cc4-mcp.md "The direct route in Unreal"), no retarget is needed:
+1. Author in iClone (motion, `edit_motion_layer`, `add_reach_key` with a prop `target`), then `export_fbx`
+   `options2 ["UnrealPreset","UnrealIkBone"]`, `unreal_bone_structure "UE5_BoneStructure"`, `export_motion_fps 30`,
+   `motion_range_frames [first,last]` (project frames, 60 fps). Mixamo names stay.
+2. Unreal: anim-only FBX import onto the member's skeleton (roll 0). Bones are exact relative to `root`; the
+   `RL_BoneRoot` motion above it is DROPPED (a reach lost 2-7 cm and 8-23 deg yaw: hand 5.5-9.6 cm off the prop).
+3. `tools/iclone/cc4/root_track_bpy.py -- clip.fbx root.json` then `dioramas.iclone.root_from_json(anim, root.json)`.
+   Measured: hand-to-prop 0.00 cm in Play = iClone's 0.00 (ramp frames within 0.01 cm).
+- Axes: iClone (x, y, z) cm = Unreal (x, -y, z). A `create_primitive` Box's pivot is its bottom centre.
+- A hand or foot joint against an object: `measure_reach`. Any other bone's world position: the exported FBX in bpy.
+- Lip-sync exports only `V_*` viseme curves; an ARKit-morph cast face needs a V_* -> ARKit map (not done).
+- Do not save the cast skeleton after the import (it goes dirty with the new curve names).
+- **Make the avatar with the batch** (Dioramas-txm, whole Berlin cast in Dioramas-zej):
+  `python3 tools/iclone/cc4/cast_to_cc4.py <short>` (Dioramas repo).
+  - It runs CC4 end to end with our T-pose profile and a 10 deg arm raise: 8-12 min, 5-8 min on a warm CC4.
+  - Without `--close`, CC4 stays open. The next run empties it with `load_project` of `Default.ccProject`, answering
+    the 'save?' prompt No.
+  - It also takes face-less `<short>_clean` bodies (tzippi, staub). For rigs CC4 does not recognise, such as staub's
+    finger-less one, it falls back to CC4's stock `Mixamo_ChXXCharacter` map.
+  - `--recharacterize <old.iAvatar> --arm-raise N` re-applies the profile in about 1 min.
+  - Check each avatar with `tools/iclone/cc4/iclone_idle_check.py <short>`: about 25 s on an open iClone, which it
+    resets with `DefProject.iProject`. It runs the `01_Natural` idle, takes window-only front/side grabs, and reads the
+    Custom sliders in iClone and the hand clearance.
+  - The raise depends on the build: coats and long skirts need 13 deg (oda, otto_n, Salvador-Aleph), a thin one 6 deg
+    (shen).
+- **Reach keys copy the target's rotation** (`rotation_active` defaults to true). An un-rotated box turns the hand palm
+  up with the fingers pointing back. Pass `rotation_active: false` to keep the motion's wrist, or rotate the target
+  (180 deg about X = palm down, fingers forward). The wrist joint, not the palm, lands on the target.
+- Put reach targets outside the shoulder line. A box in front of the chest pulled the upper arm 2-3 cm into the torso.
+- `export_fbx` needs `export_motion: true`: in a fresh iClone the file came out without animation.
+- Start a new scene for each avatar. Loading an avatar into a scene whose avatar had reach keys crashed iClone twice,
+  and an avatar with the same name replaces the one in the scene.
+- A saved `.iAvatar` reloaded with only 19-35 of its 51 ARKit Custom sliders. Re-import Custom and save again; the
+  batch checks this itself.
+
 ### Check a contact and blend clips: `measure_reach`, `blend_after_ms` (verified 2026-12-25, iClone 8.77.6011)
 
 - After every reach key, call `measure_reach` (effector, `target`, `start_frame`, `end_frame`) over the whole hold. `slip_cm`
